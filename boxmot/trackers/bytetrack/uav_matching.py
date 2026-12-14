@@ -1,5 +1,7 @@
 """UAV-ByteTrack 论文启发的关联与重复检测过滤。"""
 
+from typing import Optional
+
 import numpy as np
 
 from boxmot.trackers.bytetrack.sa_siou import sa_siou_similarity
@@ -21,8 +23,10 @@ def shape_similarity(tracks, detections, frame_id):
     return np.exp(-diff) * reliability(tracks, frame_id)[:, None] * np.asarray([d.conf for d in detections])[None, :]
 
 
-def mdrm_cost(tracks, detections, frame_id):
-    """组合空间、可靠度、运动与形状，硬门控防止无重叠配对。"""
+def mdrm_cost(
+    tracks, detections, frame_id: int, *, history_threshold: Optional[float] = None
+) -> np.ndarray:
+    """在原 MDRM 上按轨迹增加历史分数缺口，无历史时保持原代价。"""
     if not tracks or not detections:
         return np.empty((len(tracks), len(detections)))
     siou = sa_siou_similarity(
@@ -41,6 +45,12 @@ def mdrm_cost(tracks, detections, frame_id):
     wc, wm, ws = 0.2, 0.4, 0.4
     similarity = (siou + wc * conf * siou + wm * motion + ws * shape) / (1 + wc + wm + ws)
     cost = 1 - similarity
+    if history_threshold is not None:
+        # 当前检测尚未参与均值，避免候选在分配前改变自身的接纳条件。
+        history = np.asarray([
+            t.mean_match_conf if t.match_count else history_threshold for t in tracks
+        ])
+        cost += np.maximum(0.0, history_threshold - history)[:, None]
     cost[siou < 0.3] = 1e5
     return cost
 

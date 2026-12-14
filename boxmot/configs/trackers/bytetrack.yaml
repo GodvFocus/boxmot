@@ -25,5 +25,15 @@ frame_rate:
 
 cmc_method:
   type: choice
-  default: null
+  default: sof
   options: [null, ecc, sof]
+
+mdrm_history:
+  type: choice
+  default: true
+  options: [true, false]
+
+low_half_update:
+  type: choice
+  default: true
+  options: [true, false]

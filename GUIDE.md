@@ -43,7 +43,7 @@ boxmot/
 
 | 跟踪器 | 类名 | 需要 ReID | 关键特点 |
 |--------|------|-----------|----------|
-| ByteTrack | `ByteTrack` | 否 | 双阶段关联（高/低置信度分离），KalmanFilterXYAH |
+| ByteTrack | `ByteTrack` | 否 | XYWH PAKF、SA-SIoU、低分 MDRM（E3b + Half） |
 | OcSort | `OcSort` | 否 | 观测中心 SORT，速度方向一致性，KalmanFilterXYSR |
 | BotSort | `BotSort` | 是 | ECC 相机补偿，外观 + 空间接近度融合 |
 | StrongSort | `StrongSort` | 是 | EMA 特征更新，余弦度量，ECC 补偿 |
@@ -98,7 +98,7 @@ boxmot/
 
 | 滤波器 | 状态表示 | 使用者 |
 |--------|---------|--------|
-| KalmanFilterXYAH | 中心x/y, 宽高比, 高度 | ByteTrack |
+| PAKalmanFilterXYWH | 中心 x/y、宽、高及对应速度 | ByteTrack |
 | KalmanFilterXYSR | 中心x/y, 缩放, 比率 | OcSort, DeepOcSort |
 | KalmanFilterXYWH | 中心x/y, 宽, 高 | BotSort |
 | KalmanBoxTrackerOBB | 旋转边界框 | OBB 场景 |
@@ -126,6 +126,16 @@ boxmot/
 | `hybridsort.yaml` | HybridSort |
 | `boosttrack.yaml` | BoostTrack |
 | `imprassoc.yaml` | ImprAssoc |
+
+**ByteTrack 低分关联**：通过 `create_tracker("bytetrack", per_class=False)` 加载默认 YAML，启用 SOF、E3b 和 Half。直接构造 `ByteTrack()` 时仍默认关闭 CMC，且使用构造函数的阈值。传入 `evolve_param_dict` 会替换 YAML 参数。
+
+| 组合 | `mdrm_history` | `low_half_update` |
+|---|---|---|
+| 原始 MDRM | false | false |
+| E3b | true | false |
+| E3b + Half | true | true |
+
+保持 `cmc_method: sof` 可在相同运动补偿条件下比较。若需恢复此前的无 CMC 配置，将两项均关闭并设 `cmc_method: null`。Half 仅改变低分观测的滤波修正，与模型的半精度推理开关无关。
 
 **数据集配置**（`datasets/*.yaml`）— 定义数据集下载地址、路径、评估类别：
 

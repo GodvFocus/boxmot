@@ -105,7 +105,7 @@ def test_low_mdrm_executes_with_pakf_and_counts(monkeypatch):
 
 
 @pytest.mark.parametrize('second_pass', [False, True])
-def test_dsi_both_tracker_paths(second_pass):
+def test_duplicate_can_start_unconfirmed_track_without_dsi(second_pass):
     tracker = ByteTrack()
     image = np.zeros((60, 80, 3), dtype=np.uint8)
     box = np.array([[0, 0, 20, 10, 0.95, 0]])
@@ -113,7 +113,8 @@ def test_dsi_both_tracker_paths(second_pass):
         tracker.update(np.empty((0, 6)), image)
     tracker.update(box, image)
     tracker.update(np.vstack([box, box]), image)
-    assert tracker.uav_stats['dsi_first'] == (0 if second_pass else 1)
-    assert tracker.uav_stats['dsi_second'] == (1 if second_pass else 0)
+    assert tracker.uav_stats['dsi_first'] == tracker.uav_stats['dsi_second'] == 0
     assert tracker.uav_stats['high_matches'] == (0 if second_pass else 1)
-    assert len(tracker.active_tracks) == 1
+    # 无 DSI 时剩余高分检测会建轨，但不能立即作为已确认轨迹输出。
+    assert len(tracker.active_tracks) == 2
+    assert sum(t.is_activated for t in tracker.active_tracks) == 1
