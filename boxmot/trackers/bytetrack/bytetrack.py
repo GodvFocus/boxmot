@@ -32,6 +32,8 @@ class STrack(BaseTrack):
         self.tracklet_len = 0
         self.history_observations = deque([], maxlen=self.max_obs)
         self.previous_iou = None
+        self.match_count = 0
+        self.mean_match_conf = 0.0
 
     def predict(self):
         mean_state = self.mean.copy()
@@ -93,12 +95,17 @@ class STrack(BaseTrack):
         self.frame_id = frame_id
         self.start_frame = frame_id
 
-    def _record_match(self, new_track):
-        """在状态修正前记录原始框 IoU。"""
+    def _record_match(self, new_track: "STrack") -> None:
+        """只累计成功关联的观测，建轨检测不计入连续段均值。"""
         raw_iou = 1.0 - iou_distance([self], [new_track])[0, 0]
         self.previous_iou = float(np.clip(raw_iou, 0.0, 1.0))
+        n = self.match_count
+        self.mean_match_conf = (self.mean_match_conf * n + float(new_track.conf)) / (n + 1)
+        self.match_count = n + 1
 
     def re_activate(self, new_track, frame_id, new_id=False):
+        # 丢失期间的断点将历史分段，重激活观测是新段的首次匹配。
+        self.match_count = 0
         self._record_match(new_track)
         self.mean, self.covariance = self.kalman_filter.update(
             self.mean, self.covariance, new_track.xywh, new_track.conf
@@ -113,22 +120,21 @@ class STrack(BaseTrack):
         self.cls = new_track.cls
         self.det_ind = new_track.det_ind
 
-    def update(self, new_track, frame_id):
-        """
-        Update a matched track
-        :type new_track: STrack
-        :type frame_id: int
-        :type update_feature: bool
-        :return:
-        """
+    def update(self, new_track: "STrack", frame_id: int, *, half_update: bool = False) -> None:
+        """由关联轮次选择是否减半修正，保留真实检测分数和匹配历史。"""
         self.frame_id = frame_id
         self.tracklet_len += 1
         self.history_observations.append(self.xyxy)
 
         self._record_match(new_track)
-        self.mean, self.covariance = self.kalman_filter.update(
+        mean, covariance = self.kalman_filter.update(
             self.mean, self.covariance, new_track.xywh, new_track.conf
         )
+        if half_update:
+            # 对 K/2 展开 Joseph 公式，需补回先验与后验协方差之差的四分之一。
+            mean = mean + 0.5 * (self.mean - mean)
+            covariance = covariance + 0.25 * (self.covariance - covariance)
+        self.mean, self.covariance = mean, covariance
         self.state = TrackState.Tracked
         self.is_activated = True
 
@@ -171,6 +177,8 @@ class ByteTrack(BaseTracker):
     - track_buffer (int): Number of frames to keep a track alive after it was last detected.
     - frame_rate (int): Frame rate of the video being processed. Used to scale the track buffer size.
     - cmc_method (Optional[str]): 相机运动补偿方法；None 表示关闭。
+    - mdrm_history (bool): 根据连续匹配的历史分数均值增加低分关联代价。
+    - low_half_update (bool): 低分关联成功后将八维状态修正量减半。
     
     Attributes:
     - frame_count (int): Counter for the frames processed.
@@ -191,6 +199,8 @@ class ByteTrack(BaseTracker):
         track_buffer: int = 25,
         frame_rate: int = 30,
         cmc_method: Optional[str] = None,
+        mdrm_history: bool = True,
+        low_half_update: bool = True,
         **kwargs  # BaseTracker parameters
     ):
         # Capture all init params for logging
@@ -205,6 +215,8 @@ class ByteTrack(BaseTracker):
 
         # Detection thresholds
         self.min_conf = min_conf
+        self.mdrm_history = mdrm_history
+        self.low_half_update = low_half_update
         self.track_thresh = track_thresh
         self.match_thresh = match_thresh
         self.det_thresh = track_thresh  # Same as track_thresh
@@ -305,14 +317,17 @@ class ByteTrack(BaseTracker):
             for i in u_track
             if strack_pool[i].state == TrackState.Tracked
         ]
-        dists = mdrm_cost(r_tracked_stracks, detections_second, self.frame_count)
+        dists = mdrm_cost(
+            r_tracked_stracks, detections_second, self.frame_count,
+            history_threshold=self.track_thresh if self.mdrm_history else None,
+        )
         matches, u_track, u_detection_second = linear_assignment(dists, thresh=0.5)
         self.uav_stats["low_matches"] += len(matches)
         for itracked, idet in matches:
             track = r_tracked_stracks[itracked]
             det = detections_second[idet]
             if track.state == TrackState.Tracked:
-                track.update(det, self.frame_count)
+                track.update(det, self.frame_count, half_update=self.low_half_update)
                 activated_starcks.append(track)
             else:
                 track.re_activate(det, self.frame_count, new_id=False)

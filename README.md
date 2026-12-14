@@ -216,6 +216,8 @@ boxmot track yolov8n osnet_x0_25_msmt17 boosttrack
 boxmot track yolov8n osnet_x0_25_msmt17 hybridsort
 ```
 
+本分支的 ByteTrack 默认 YAML 启用 SOF 和 E3b + Half。原始 MDRM 与各消融组合的切换方法见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
+
 </details>
 
 <details>
