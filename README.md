@@ -216,7 +216,7 @@ boxmot track yolov8n osnet_x0_25_msmt17 boosttrack
 boxmot track yolov8n osnet_x0_25_msmt17 hybridsort
 ```
 
-本分支的 ByteTrack 默认 YAML 启用 SOF 和 E3b + Half。可选的 Lifecycle L3 Side（`lifecycle_side`）默认关闭。切换方法见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
+ByteTrack 默认 YAML 启用 SOF、E3b + Half 和 S1 + Bound。S1 分开调节中心与宽高的测量噪声，Bound 只修正并裁切返回框。Lifecycle L3 Side 默认关闭。完整基线与消融开关见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
 
 </details>
 

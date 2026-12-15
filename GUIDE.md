@@ -43,7 +43,7 @@ boxmot/
 
 | 跟踪器 | 类名 | 需要 ReID | 关键特点 |
 |--------|------|-----------|----------|
-| ByteTrack | `ByteTrack` | 否 | XYWH PAKF、SA-SIoU、低分 MDRM（E3b + Half） |
+| ByteTrack | `ByteTrack` | 否 | XYWH PAKF（S1）、SOF、SA-SIoU、低分 MDRM（E3b + Half）、Bound |
 | OcSort | `OcSort` | 否 | 观测中心 SORT，速度方向一致性，KalmanFilterXYSR |
 | BotSort | `BotSort` | 是 | ECC 相机补偿，外观 + 空间接近度融合 |
 | StrongSort | `StrongSort` | 是 | EMA 特征更新，余弦度量，ECC 补偿 |
@@ -127,7 +127,9 @@ boxmot/
 | `boosttrack.yaml` | BoostTrack |
 | `imprassoc.yaml` | ImprAssoc |
 
-**ByteTrack 低分关联**：通过 `create_tracker("bytetrack", per_class=False)` 加载默认 YAML，启用 SOF、E3b 和 Half。直接构造 `ByteTrack()` 时仍默认关闭 CMC，且使用构造函数的阈值。传入 `evolve_param_dict` 会替换 YAML 参数。
+**ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 YAML，启用 SOF、E3b + Half 和 S1 + Bound。直接构造 `ByteTrack()` 也会启用 S1 + Bound，但仍默认关闭 CMC，且使用构造函数的阈值。传入 `evolve_param_dict` 会替换 YAML 参数。
+
+`pakf_s1` 控制宽高测量噪声，`output_bound` 控制输出框的整数化、左上扩展和边界裁切。两者均默认开启，复现旧的 E3b + Half 时将两者设为 `false`。下表仅列出低分关联开关。
 
 | 组合 | `mdrm_history` | `low_half_update` |
 |---|---|---|
@@ -135,9 +137,9 @@ boxmot/
 | E3b | true | false |
 | E3b + Half | true | true |
 
-保持 `cmc_method: sof` 可在相同运动补偿条件下比较。若需恢复此前的无 CMC 配置，将两项均关闭并设 `cmc_method: null`。Half 仅改变低分观测的滤波修正，与模型的半精度推理开关无关。
+保持 `cmc_method: sof` 可在相同运动补偿条件下比较。若需恢复此前的无 CMC 配置，关闭 S1、Bound 和表中两项并设 `cmc_method: null`。Half 仅改变低分观测的滤波修正，与模型的半精度推理开关无关。
 
-**可选的 Lifecycle L3 Side** 默认关闭。需要复核高分轮的 Lost 重激活时，在 `bytetrack.yaml` 中把 `lifecycle_side` 下的 `default` 设为 `true`。保留其他默认参数和 `per_class=False` 可使用冻结的 L3 组合。详见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
+**可选的 Lifecycle L3 Side** 默认关闭。复现冻结的 L3 组合时，在 `bytetrack.yaml` 中启用 `lifecycle_side`，关闭 S1 和 Bound，保留其他默认参数和 `per_class=False`。详见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
 
 **数据集配置**（`datasets/*.yaml`）— 定义数据集下载地址、路径、评估类别：
 

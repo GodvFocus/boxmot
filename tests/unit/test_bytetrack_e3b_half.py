@@ -77,3 +77,5 @@ def test_bytetrack_yaml_enables_research_combination():
     assert tracker.cmc_method == "sof"
     assert tracker.track_thresh == 0.6
     assert tracker.mdrm_history and tracker.low_half_update
+    assert tracker.pakf_s1 and tracker.kalman_filter.split_scale
+    assert tracker.output_bound and not tracker.lifecycle_side

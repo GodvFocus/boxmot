@@ -8,6 +8,10 @@ from boxmot.motion.kalman_filters.aabb.xywh_kf import KalmanFilterXYWH
 class PAKalmanFilterXYWH(KalmanFilterXYWH):
     """按上一匹配 IoU 和当前检测分数调整过程及测量噪声。"""
 
+    def __init__(self, *, split_scale: bool = True):
+        super().__init__()
+        self.split_scale = split_scale
+
     @staticmethod
     def process_factor(previous_iou):
         """无匹配历史时保留原始过程噪声。"""
@@ -40,4 +44,11 @@ class PAKalmanFilterXYWH(KalmanFilterXYWH):
         """复用基类标准差缩放，使 R 的最终系数恰为目标值。"""
         # 基类会平方标准差；先取平方根避免将目标协方差系数再次平方。
         factor = max(1e-6, 1.0 - np.clip(confidence, 0.0, 1.0) ** 0.1)
-        return super().project(mean, covariance, 1.0 - np.sqrt(factor))
+        root = np.sqrt(factor)
+        projected, innovation = super().project(mean, covariance, 1.0 - root)
+        if self.split_scale and confidence > 0:
+            # S1 只把宽高的 R 系数从 factor 提到其平方根，零分关联投影保持不变。
+            std = self._get_measurement_noise_std(mean, confidence)
+            for axis in (2, 3):
+                innovation[axis, axis] += (root - factor) * std[axis] ** 2
+        return projected, innovation

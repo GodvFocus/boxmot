@@ -38,6 +38,16 @@ low_half_update:
   default: true
   options: [true, false]
 
+pakf_s1:
+  type: choice
+  default: true
+  options: [true, false]
+
+output_bound:
+  type: choice
+  default: true
+  options: [true, false]
+
 lifecycle_side:
   type: choice
   default: false

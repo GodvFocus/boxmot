@@ -13,7 +13,17 @@ from boxmot.trackers.bytetrack.pakf import PAKalmanFilterXYWH
 from boxmot.trackers.bytetrack.sa_siou import sa_siou_distance
 from boxmot.trackers.bytetrack.uav_matching import mdrm_cost
 from boxmot.utils.matching import fuse_score, iou_distance, linear_assignment
-from boxmot.utils.ops import xywh2tlwh, xywh2xyxy, xyxy2xywh
+from boxmot.utils.ops import xywh2tlwh, xywh2xyxy, xyxy2tlwh, xyxy2xywh
+
+
+def _bound_boxes(boxes: np.ndarray, width: int, height: int) -> np.ndarray:
+    """按 Bound 实验的整数 LTWH 口径修正输出，返回图像内的 XYXY。"""
+    # 先分别取整左上角和宽高，避免独立取整右下角改变原评估口径。
+    ltwh = xyxy2tlwh(boxes).round()
+    upper = np.array([width, height])
+    lo = np.clip(ltwh[:, :2] - 2, 0, upper - 1)
+    hi = np.clip(ltwh[:, :2] + ltwh[:, 2:], lo + 1, upper)
+    return np.column_stack((lo, hi))
 
 
 class STrack(BaseTrack):
@@ -181,6 +191,8 @@ class ByteTrack(BaseTracker):
     - mdrm_history (bool): 根据连续匹配的历史分数均值增加低分关联代价。
     - low_half_update (bool): 低分关联成功后将八维状态修正量减半。
     - lifecycle_side (bool): 按最近共现的相对位置复核高分轮 Lost 重激活，默认关闭。
+    - pakf_s1 (bool): 分开调节中心和宽高测量噪声，默认开启。
+    - output_bound (bool): 按整数 LTWH 修正并裁切输出框，默认开启。
     
     Attributes:
     - frame_count (int): Counter for the frames processed.
@@ -204,6 +216,8 @@ class ByteTrack(BaseTracker):
         mdrm_history: bool = True,
         low_half_update: bool = True,
         lifecycle_side: bool = False,
+        pakf_s1: bool = True,
+        output_bound: bool = True,
         **kwargs  # BaseTracker parameters
     ):
         # Capture all init params for logging
@@ -221,13 +235,15 @@ class ByteTrack(BaseTracker):
         self.mdrm_history = mdrm_history
         self.low_half_update = low_half_update
         self.lifecycle_side = lifecycle_side
+        self.pakf_s1 = pakf_s1
+        self.output_bound = output_bound
         self._side = LifecycleSide() if lifecycle_side else None
         self.track_thresh = track_thresh
         self.match_thresh = match_thresh
         self.det_thresh = track_thresh  # Same as track_thresh
 
         # Motion model
-        self.kalman_filter = PAKalmanFilterXYWH()
+        self.kalman_filter = PAKalmanFilterXYWH(split_scale=pakf_s1)
         
         self.active_tracks = []  # type: list[STrack]
         self.lost_stracks = []  # type: list[STrack]
@@ -407,6 +423,9 @@ class ByteTrack(BaseTracker):
             output.append(t.det_ind)
             outputs.append(output)
         outputs = np.asarray(outputs)
+        if self.output_bound and outputs.size:
+            # 仅修改返回数组，下一帧预测和关联仍使用未取整的轨迹状态。
+            outputs[:, :4] = _bound_boxes(outputs[:, :4], img.shape[1], img.shape[0])
         return outputs
 
 
