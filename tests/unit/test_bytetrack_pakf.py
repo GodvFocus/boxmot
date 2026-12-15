@@ -32,13 +32,17 @@ def test_process_covariance_and_batch_match_scalar():
 
 
 @pytest.mark.parametrize('score', [0.0, 0.4, 1.0])
-def test_measurement_covariance_factor(score):
-    kf = PAKalmanFilterXYWH()
+@pytest.mark.parametrize("split_scale", [False, True])
+def test_measurement_covariance_factor(score, split_scale):
+    kf = PAKalmanFilterXYWH(split_scale=split_scale)
     mean, cov = kf.initiate(np.array([10., 5., 20., 10.]))
     _, actual = kf.project(mean, cov, score)
     _, base = KalmanFilterXYWH().project(mean, cov, 0)
     projected = kf._update_mat @ cov @ kf._update_mat.T
-    np.testing.assert_allclose(actual - projected, (base - projected) * max(1e-6, 1 - score ** 0.1), atol=1e-14)
+    factor = max(1e-6, 1 - score ** 0.1)
+    scale = np.sqrt(factor) if split_scale else factor
+    expected = (base - projected) * [factor, factor, scale, scale]
+    np.testing.assert_allclose(actual - projected, expected, atol=1e-14)
 
 
 def test_xywh_lost_prediction_and_raw_iou_on_both_update_paths():
