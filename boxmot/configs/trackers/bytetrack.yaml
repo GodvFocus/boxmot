@@ -37,3 +37,8 @@ low_half_update:
   type: choice
   default: true
   options: [true, false]
+
+lifecycle_side:
+  type: choice
+  default: false
+  options: [false, true]

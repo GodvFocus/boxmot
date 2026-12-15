@@ -8,6 +8,7 @@ import numpy as np
 from boxmot.motion.cmc import get_cmc_method
 from boxmot.trackers.basetracker import BaseTracker
 from boxmot.trackers.bytetrack.basetrack import BaseTrack, TrackState
+from boxmot.trackers.bytetrack.lifecycle_side import LifecycleSide
 from boxmot.trackers.bytetrack.pakf import PAKalmanFilterXYWH
 from boxmot.trackers.bytetrack.sa_siou import sa_siou_distance
 from boxmot.trackers.bytetrack.uav_matching import mdrm_cost
@@ -179,6 +180,7 @@ class ByteTrack(BaseTracker):
     - cmc_method (Optional[str]): 相机运动补偿方法；None 表示关闭。
     - mdrm_history (bool): 根据连续匹配的历史分数均值增加低分关联代价。
     - low_half_update (bool): 低分关联成功后将八维状态修正量减半。
+    - lifecycle_side (bool): 按最近共现的相对位置复核高分轮 Lost 重激活，默认关闭。
     
     Attributes:
     - frame_count (int): Counter for the frames processed.
@@ -201,6 +203,7 @@ class ByteTrack(BaseTracker):
         cmc_method: Optional[str] = None,
         mdrm_history: bool = True,
         low_half_update: bool = True,
+        lifecycle_side: bool = False,
         **kwargs  # BaseTracker parameters
     ):
         # Capture all init params for logging
@@ -217,6 +220,8 @@ class ByteTrack(BaseTracker):
         self.min_conf = min_conf
         self.mdrm_history = mdrm_history
         self.low_half_update = low_half_update
+        self.lifecycle_side = lifecycle_side
+        self._side = LifecycleSide() if lifecycle_side else None
         self.track_thresh = track_thresh
         self.match_thresh = match_thresh
         self.det_thresh = track_thresh  # Same as track_thresh
@@ -291,6 +296,11 @@ class ByteTrack(BaseTracker):
         matches, u_track, u_detection = linear_assignment(
             dists, thresh=self.match_thresh
         )
+        if self._side is not None:
+            matches, u_track = self._side.reassign(
+                self.frame_count, warp, strack_pool, detections, dists,
+                matches, u_track, self.track_thresh, self.match_thresh,
+            )
 
         self.uav_stats["high_matches"] += len(matches)
         for itracked, idet in matches:
@@ -380,6 +390,13 @@ class ByteTrack(BaseTracker):
         )
         # get confs of lost tracks
         output_stracks = [track for track in self.active_tracks if track.is_activated]
+        if self._side is not None:
+            self._side.record(self.frame_count, output_stracks)
+            live_ids = {t.id for t in self.active_tracks + self.lost_stracks}
+            if self.per_class:
+                for tracks in self.per_class_active_tracks.values():
+                    live_ids.update(t.id for t in tracks)
+            self._side.discard_inactive(live_ids)
         outputs = []
         for t in output_stracks:
             output = []

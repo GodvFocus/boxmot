@@ -137,6 +137,8 @@ boxmot/
 
 保持 `cmc_method: sof` 可在相同运动补偿条件下比较。若需恢复此前的无 CMC 配置，将两项均关闭并设 `cmc_method: null`。Half 仅改变低分观测的滤波修正，与模型的半精度推理开关无关。
 
+**可选的 Lifecycle L3 Side** 默认关闭。需要复核高分轮的 Lost 重激活时，在 `bytetrack.yaml` 中把 `lifecycle_side` 下的 `default` 设为 `true`。保留其他默认参数和 `per_class=False` 可使用冻结的 L3 组合。详见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
+
 **数据集配置**（`datasets/*.yaml`）— 定义数据集下载地址、路径、评估类别：
 
 | 文件 | 数据集 |
