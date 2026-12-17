@@ -1,4 +1,4 @@
-"""面向轴对齐边界框的 SA-SIoU 本地适配。"""
+"""Pixel：带像素尺度约束的 SA-SIoU 几何度量。"""
 
 from typing import Protocol, Sequence
 
@@ -21,11 +21,10 @@ def sa_siou_similarity(
     boxes_a: ArrayLike,
     boxes_b: ArrayLike,
 ) -> NDArray[np.float32]:
-    """计算轴对齐框的 SA-SIoU 适配相似度矩阵。
+    """计算像素坐标下的 Pixel 相似度矩阵。
 
-    论文没有给出形状权重数值或角度惩罚定义。本地固定形状权重为 1，
-    并对无角度状态的轴对齐框省略角度项，故形状因子化简为
-    `exp(-abs(w1 / h1 - w2 / h2))`。
+    保留轴对齐 SA-SIoU 的 IoU 和纵向重叠项。形状距离按一像素扰动
+    在绝对宽高比差与分段对数差之间插值，输入框应使用原图像素单位。
 
     Args:
         boxes_a: 第一组 `(x1, y1, x2, y2)` 边界框。
@@ -78,9 +77,19 @@ def sa_siou_similarity(
 
     first_aspect_ratio = first_width / np.maximum(first_height, _EPSILON)
     second_aspect_ratio = second_width / np.maximum(second_height, _EPSILON)
-    aspect_difference = np.abs(
-        first_aspect_ratio[:, None] - second_aspect_ratio[None, :]
-    )
+
+    # 一像素宽高扰动传播到宽高比，使用相对误差尺度限制放宽量。
+    def transform(r: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.minimum(r, 1.0) + np.log(np.maximum(r, 1.0))
+
+    def variance(r: NDArray[np.float64], h: NDArray[np.float64]) -> NDArray[np.float64]:
+        return (1.0 + r * r) / np.maximum(h, 1.0) ** 2
+
+    a, b = first_aspect_ratio[:, None], second_aspect_ratio[None, :]
+    delta = np.abs(a - b)
+    compressed = np.abs(transform(a) - transform(b))
+    u2 = variance(a, first_height[:, None]) + variance(b, second_height[None, :])
+    aspect_difference = delta - (delta - compressed) * (u2 / (u2 + delta**2))
     shape_factor = np.exp(-aspect_difference)
 
     similarity = iou * vertical_overlap * shape_factor
