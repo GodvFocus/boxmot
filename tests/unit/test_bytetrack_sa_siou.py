@@ -33,8 +33,9 @@ def test_aspect_ratio_difference_applies_exponential_shape_penalty():
 
     similarity = sa_siou_similarity(boxes_a, boxes_b)
 
-    # IoU=1/2、纵向区间IoU=1、|AR1-AR2|=1。
-    np.testing.assert_allclose(similarity, [[0.5 * np.exp(-1.0)]], rtol=1e-6)
+    # 高度均为 10，宽高比分别为 1 和 2，合并扰动方差为 7/100。
+    d = 1 - (1 - np.log(2)) * 7 / 107
+    np.testing.assert_allclose(similarity, [[0.5 * np.exp(-d)]], rtol=1e-6)
 
 
 def test_similarity_is_symmetric_and_bounded():
@@ -54,7 +55,8 @@ def test_distance_returns_one_minus_similarity_for_track_boxes():
 
     distance = sa_siou_distance([track_a], [track_b])
 
-    np.testing.assert_allclose(distance, [[1.0 - 0.5 * np.exp(-1.0)]], rtol=1e-6)
+    expected = sa_siou_similarity([track_a.xyxy], [track_b.xyxy])
+    np.testing.assert_allclose(distance, 1.0 - expected)
 
 
 def test_empty_inputs_keep_matrix_shape():
@@ -81,3 +83,15 @@ def test_non_finite_coordinates_are_rejected():
 
     with pytest.raises(ValueError, match="finite coordinates"):
         sa_siou_similarity(boxes_a, [[0, 0, 10, 10]])
+
+
+def test_pixel_relaxes_wide_boxes_more_at_small_scales():
+    a = np.array([[0, 0, 20, 10], [0, 0, 180, 90]])
+    b = np.array([[0, 0, 24, 10], [0, 0, 216, 90]])
+    scores = np.diag(sa_siou_similarity(a, b))
+    np.testing.assert_allclose(scores, [0.61256135, 0.5596945], rtol=1e-6)
+
+
+def test_pixel_keeps_absolute_distance_for_narrow_boxes():
+    score = sa_siou_similarity([[0, 0, 4, 10]], [[0, 0, 8, 10]])
+    np.testing.assert_allclose(score, [[0.5 * np.exp(-0.4)]], rtol=1e-6)

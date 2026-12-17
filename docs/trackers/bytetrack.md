@@ -1,7 +1,9 @@
 <!-- docs/api/trackers/bytetrack.md -->
 # ByteTrack
 
-默认 YAML 使用 XYWH PAKF（S1）、SOF、SA-SIoU、低分 MDRM（E3b + Half）和 Bound，关闭 DSI 与 Lifecycle Side。使用 `create_tracker("bytetrack", per_class=False)` 加载完整研究基线。直接调用 `ByteTrack()` 时仍使用构造函数的阈值且 CMC 默认关闭。
+默认 YAML 使用 XYWH PAKF（S1）、SOF、Pixel（SA-SIoU 改进版）、低分 MDRM（E3b + Half）和 Bound，关闭 DSI 与 Lifecycle Side。使用 `create_tracker("bytetrack", per_class=False)` 加载完整研究基线。直接调用 `ByteTrack()` 时仍使用构造函数的阈值且 CMC 默认关闭。
+
+高分、低分 MDRM 和未确认匹配均使用 Pixel，重复轨迹清理保留原始 IoU。输入为原图像素坐标。Pixel 保留 IoU 和纵向区间 IoU 的乘积，并乘以形状因子 `exp(-d)`。设宽高比为 `r=w/h`，`D=|r₁−r₂|`，`L=|f(r₁)−f(r₂)|`，其中 `f(r)=min(r,1)+ln(max(r,1))`。按宽高各一像素的扰动假设，取 `U²=Σ(1+rᵢ²)/max(hᵢ,1)²`，形状距离为 `d=D−(D−L)·U²/(U²+D²)`。同样的宽高比变化对小框的惩罚更轻。
 
 ## S1 与 Bound
 

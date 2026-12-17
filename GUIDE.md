@@ -43,7 +43,7 @@ boxmot/
 
 | 跟踪器 | 类名 | 需要 ReID | 关键特点 |
 |--------|------|-----------|----------|
-| ByteTrack | `ByteTrack` | 否 | XYWH PAKF（S1）、SOF、SA-SIoU、低分 MDRM（E3b + Half）、Bound |
+| ByteTrack | `ByteTrack` | 否 | XYWH PAKF（S1）、SOF、Pixel（SA-SIoU 改进版）、低分 MDRM（E3b + Half）、Bound |
 | OcSort | `OcSort` | 否 | 观测中心 SORT，速度方向一致性，KalmanFilterXYSR |
 | BotSort | `BotSort` | 是 | ECC 相机补偿，外观 + 空间接近度融合 |
 | StrongSort | `StrongSort` | 是 | EMA 特征更新，余弦度量，ECC 补偿 |
