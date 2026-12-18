@@ -192,7 +192,7 @@ class ByteTrack(BaseTracker):
     - low_half_update (bool): 低分关联成功后将八维状态修正量减半。
     - lifecycle_side (bool): 按最近共现的相对位置复核高分轮 Lost 重激活，默认关闭。
     - pakf_s1 (bool): 分开调节中心和宽高测量噪声，默认开启。
-    - output_bound (bool): 按整数 LTWH 修正并裁切输出框，默认开启。
+    - output_bound (bool): 按整数 LTWH 修正并裁切输出框，默认关闭。
     
     Attributes:
     - frame_count (int): Counter for the frames processed.
@@ -217,7 +217,7 @@ class ByteTrack(BaseTracker):
         low_half_update: bool = True,
         lifecycle_side: bool = False,
         pakf_s1: bool = True,
-        output_bound: bool = True,
+        output_bound: bool = False,
         **kwargs  # BaseTracker parameters
     ):
         # Capture all init params for logging

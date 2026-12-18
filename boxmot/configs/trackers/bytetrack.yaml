@@ -45,8 +45,8 @@ pakf_s1:
 
 output_bound:
   type: choice
-  default: true
-  options: [true, false]
+  default: false
+  options: [false, true]
 
 lifecycle_side:
   type: choice

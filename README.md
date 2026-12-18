@@ -216,7 +216,7 @@ boxmot track yolov8n osnet_x0_25_msmt17 boosttrack
 boxmot track yolov8n osnet_x0_25_msmt17 hybridsort
 ```
 
-ByteTrack 默认 YAML 启用 SOF、E3b + Half 和 S1 + Bound。S1 分开调节中心与宽高的测量噪声，Bound 只修正并裁切返回框。Lifecycle L3 Side 默认关闭。完整基线与消融开关见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
+ByteTrack 默认 YAML 的四模块基线包含 XYWH + PAKF S1、Pixel、低分 MDRM E3b + Half 三项算法改进，以及用于相机运动补偿的原始 SOF。Bound 和 Lifecycle Side 默认关闭。配置与消融开关见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
 
 </details>
 

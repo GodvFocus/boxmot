@@ -1,13 +1,13 @@
 <!-- docs/api/trackers/bytetrack.md -->
 # ByteTrack
 
-默认 YAML 使用 XYWH PAKF（S1）、SOF、Pixel（SA-SIoU 改进版）、低分 MDRM（E3b + Half）和 Bound，关闭 DSI 与 Lifecycle Side。使用 `create_tracker("bytetrack", per_class=False)` 加载完整研究基线。直接调用 `ByteTrack()` 时仍使用构造函数的阈值且 CMC 默认关闭。
+默认 YAML 的四模块基线包含 XYWH + PAKF S1、Pixel、低分 MDRM E3b + Half 三项算法改进，以及用于相机运动补偿的原始 SOF。Bound 和 Lifecycle Side 默认关闭。DSI 未接入。使用 `create_tracker("bytetrack", per_class=False)` 加载完整基线。直接调用 `ByteTrack()` 时仍使用构造函数的阈值且 CMC 默认关闭。
 
 高分、低分 MDRM 和未确认匹配均使用 Pixel，重复轨迹清理保留原始 IoU。输入为原图像素坐标。Pixel 保留 IoU 和纵向区间 IoU 的乘积，并乘以形状因子 `exp(-d)`。设宽高比为 `r=w/h`，`D=|r₁−r₂|`，`L=|f(r₁)−f(r₂)|`，其中 `f(r)=min(r,1)+ln(max(r,1))`。按宽高各一像素的扰动假设，取 `U²=Σ(1+rᵢ²)/max(hᵢ,1)²`，形状距离为 `d=D−(D−L)·U²/(U²+D²)`。同样的宽高比变化对小框的惩罚更轻。
 
 ## S1 与 Bound
 
-两项在 YAML 和构造函数中均默认开启，可独立关闭。复现旧的 Half 对照时，把 `bytetrack.yaml` 中 `pakf_s1` 和 `output_bound` 的 `default` 都设为 `false`。
+YAML 和构造函数均默认开启 S1、关闭 Bound。消融 S1 后仍使用 XYWH + PAKF，关闭 E3b 与 Half 后仍保留 MDRM 和 Pixel。复现原始 ByteTrack 或历史 SA-SIoU 组合需要使用对应版本的实现。
 
 - `pakf_s1` 令中心测量噪声协方差系数保持为 `f = max(1e-6, 1 - score ** 0.1)`，宽高系数为 `sqrt(f)`。检测分数限制在 [0, 1]。关闭时四项都用 `f`。过程噪声规则和 MDRM 的零分投影不变。
 - `output_bound` 先分别取整左上角、宽和高，再将左上角向左、向上各移动 2 像素，保持取整后的右下边界。裁切到当前图像内，宽高至少 1 像素。返回数组前四列仍为 XYXY，坐标为整数值。关闭时返回原始浮点框。该操作不写回轨迹状态，导出 MOT 时无需再次修正。

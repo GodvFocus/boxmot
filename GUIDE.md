@@ -127,9 +127,9 @@ boxmot/
 | `boosttrack.yaml` | BoostTrack |
 | `imprassoc.yaml` | ImprAssoc |
 
-**ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 YAML，启用 SOF、E3b + Half 和 S1 + Bound。直接构造 `ByteTrack()` 也会启用 S1 + Bound，但仍默认关闭 CMC，且使用构造函数的阈值。传入 `evolve_param_dict` 会替换 YAML 参数。
+**ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 YAML。四模块基线包含 XYWH + PAKF S1、Pixel、低分 MDRM E3b + Half 三项算法改进，以及用于相机运动补偿的原始 SOF。Bound 和 Lifecycle Side 默认关闭。直接构造 `ByteTrack()` 时 CMC 默认关闭，且使用构造函数的阈值。传入 `evolve_param_dict` 会替换 YAML 参数。
 
-`pakf_s1` 控制宽高测量噪声，`output_bound` 控制输出框的整数化、左上扩展和边界裁切。两者均默认开启，复现旧的 E3b + Half 时将两者设为 `false`。下表仅列出低分关联开关。
+`pakf_s1` 默认开启，控制宽高测量噪声。仅在显式开启 `output_bound` 时执行输出框整数化、左上扩展和边界裁切。下表仅列出低分关联开关。
 
 | 组合 | `mdrm_history` | `low_half_update` |
 |---|---|---|

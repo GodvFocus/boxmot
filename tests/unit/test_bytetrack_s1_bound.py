@@ -29,8 +29,9 @@ def test_bound_rounds_ltwh_before_clipping():
 
 @pytest.mark.parametrize("s1", [False, True])
 def test_bound_is_output_only_across_updates(s1):
-    raw = ByteTrack(pakf_s1=s1, output_bound=False)
-    bounded = ByteTrack(pakf_s1=s1)
+    raw = ByteTrack(pakf_s1=s1)
+    assert not raw.output_bound
+    bounded = ByteTrack(pakf_s1=s1, output_bound=True)
     assert bounded.output_bound
     assert bounded.kalman_filter.split_scale is s1
     image = np.zeros((60, 80, 3), dtype=np.uint8)
