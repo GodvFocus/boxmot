@@ -31,7 +31,7 @@ def test_mdrm_gate_uses_sa_siou_instead_of_raw_iou():
 
     assert raw_iou > 0.3
     assert similarity < 0.3
-    assert mdrm_cost([track], [detection], 2)[0, 0] == 1e5
+    assert mdrm_cost([track], [detection], 2, use_pixel=True)[0, 0] == 1e5
 
 
 def test_dsi_requires_nonempty_and_all_overlapping_tracks():

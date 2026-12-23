@@ -43,7 +43,7 @@ boxmot/
 
 | 跟踪器 | 类名 | 需要 ReID | 关键特点 |
 |--------|------|-----------|----------|
-| ByteTrack | `ByteTrack` | 否 | XYWH PAKF（S1）、SOF、Pixel（SA-SIoU 改进版）、低分 MDRM（E3b + Half）、Bound |
+| ByteTrack | `ByteTrack` | 否 | XYAH（可选 XYWH PAKF 和 SOF）、Pixel（SA-SIoU 改进版）、低分 MDRM（E3b + Half）、Bound |
 | OcSort | `OcSort` | 否 | 观测中心 SORT，速度方向一致性，KalmanFilterXYSR |
 | BotSort | `BotSort` | 是 | ECC 相机补偿，外观 + 空间接近度融合 |
 | StrongSort | `StrongSort` | 是 | EMA 特征更新，余弦度量，ECC 补偿 |
@@ -127,9 +127,9 @@ boxmot/
 | `boosttrack.yaml` | BoostTrack |
 | `imprassoc.yaml` | ImprAssoc |
 
-**ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 YAML。四模块基线包含 XYWH + PAKF S1、Pixel、低分 MDRM E3b + Half 三项算法改进，以及用于相机运动补偿的原始 SOF。Bound 和 Lifecycle Side 默认关闭。直接构造 `ByteTrack()` 时 CMC 默认关闭，且使用构造函数的阈值。传入 `evolve_param_dict` 会替换 YAML 参数。
+**ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 YAML。A23 基线使用原生 XYAH、三阶段 Pixel 和低分 MDRM E3b + Half，关闭 SOF、Bound 和 Lifecycle Side。直接构造 `ByteTrack()` 使用独立阈值、XYWH PAKF 和高分、未确认两阶段 Pixel。传入 `evolve_param_dict` 会替换 YAML 参数。
 
-`pakf_s1` 默认开启，控制宽高测量噪声。仅在显式开启 `output_bound` 时执行输出框整数化、左上扩展和边界裁切。下表仅列出低分关联开关。
+`pakf_s1` 仅在启用 `xywh_pakf` 时生效，控制宽高测量噪声。仅在显式开启 `output_bound` 时执行输出框整数化、左上扩展和边界裁切。下表仅列出低分关联开关。
 
 | 组合 | `mdrm_history` | `low_half_update` |
 |---|---|---|
@@ -137,9 +137,9 @@ boxmot/
 | E3b | true | false |
 | E3b + Half | true | true |
 
-保持 `cmc_method: sof` 可在相同运动补偿条件下比较。若需恢复此前的无 CMC 配置，关闭 S1、Bound 和表中两项并设 `cmc_method: null`。Half 仅改变低分观测的滤波修正，与模型的半精度推理开关无关。
+仅将 `cmc_method` 设为 `sof` 可切换到 P0。表中组合使用 `low_update_mode: null` 继承 Half 开关。Half 仅改变低分观测的滤波修正，与模型的半精度推理开关无关。
 
-**可选的 Lifecycle L3 Side** 默认关闭。复现冻结的 L3 组合时，在 `bytetrack.yaml` 中启用 `lifecycle_side`，关闭 S1 和 Bound，保留其他默认参数和 `per_class=False`。详见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
+**可选的 Lifecycle L3 Side** 默认关闭。复现冻结的 L3 组合时，在 `bytetrack.yaml` 中启用 `lifecycle_side`、XYWH PAKF 和 SOF，关闭 S1 和 Bound，保留其他默认参数和 `per_class=False`。详见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
 
 **数据集配置**（`datasets/*.yaml`）— 定义数据集下载地址、路径、评估类别：
 

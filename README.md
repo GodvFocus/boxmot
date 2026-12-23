@@ -216,7 +216,7 @@ boxmot track yolov8n osnet_x0_25_msmt17 boosttrack
 boxmot track yolov8n osnet_x0_25_msmt17 hybridsort
 ```
 
-ByteTrack 默认 YAML 的四模块基线包含 XYWH + PAKF S1、Pixel、低分 MDRM E3b + Half 三项算法改进，以及用于相机运动补偿的原始 SOF。Bound 和 Lifecycle Side 默认关闭。配置与消融开关见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
+ByteTrack 默认 YAML 的 A23 基线使用原生 XYAH、三阶段 Pixel 和低分 MDRM E3b + Half，关闭 SOF、Bound 和 Lifecycle Side。配置与消融开关见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
 
 </details>
 

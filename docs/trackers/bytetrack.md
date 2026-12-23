@@ -1,13 +1,15 @@
 <!-- docs/api/trackers/bytetrack.md -->
 # ByteTrack
 
-默认 YAML 的四模块基线包含 XYWH + PAKF S1、Pixel、低分 MDRM E3b + Half 三项算法改进，以及用于相机运动补偿的原始 SOF。Bound 和 Lifecycle Side 默认关闭。DSI 未接入。使用 `create_tracker("bytetrack", per_class=False)` 加载完整基线。直接调用 `ByteTrack()` 时仍使用构造函数的阈值且 CMC 默认关闭。
+默认 YAML 的 A23 基线使用原生 XYAH、三阶段 Pixel 和低分 MDRM E3b + Half，关闭 SOF、Bound 和 Lifecycle Side。DSI 未接入。使用 `create_tracker("bytetrack", per_class=False)` 加载完整基线。直接调用 `ByteTrack()` 时仍使用构造函数的阈值且 CMC 默认关闭。
 
 高分、低分 MDRM 和未确认匹配均使用 Pixel，重复轨迹清理保留原始 IoU。输入为原图像素坐标。Pixel 保留 IoU 和纵向区间 IoU 的乘积，并乘以形状因子 `exp(-d)`。设宽高比为 `r=w/h`，`D=|r₁−r₂|`，`L=|f(r₁)−f(r₂)|`，其中 `f(r)=min(r,1)+ln(max(r,1))`。按宽高各一像素的扰动假设，取 `U²=Σ(1+rᵢ²)/max(hᵢ,1)²`，形状距离为 `d=D−(D−L)·U²/(U²+D²)`。同样的宽高比变化对小框的惩罚更轻。
 
 ## S1 与 Bound
 
-YAML 和构造函数均默认开启 S1、关闭 Bound。消融 S1 后仍使用 XYWH + PAKF，关闭 E3b 与 Half 后仍保留 MDRM 和 Pixel。复现原始 ByteTrack 或历史 SA-SIoU 组合需要使用对应版本的实现。
+直接构造 `ByteTrack()` 使用 XYWH PAKF S1，低分 Pixel 默认关闭。YAML 中 `xywh_pakf: false` 时 S1 不生效。仅将 `cmc_method` 设为 `sof` 即为 P0。
+
+`pixel_high`、`pixel_low`、`pixel_unconfirmed` 分别控制三个阶段，YAML 已显式指定，单改 `pixel_geometry` 不会覆盖它们。`mdrm_enabled` 控制低分融合，`mdrm_motion_xyah` 可指定独立 XYAH 运动参考，默认关闭。关闭 E3b 与 Half 后仍保留 MDRM 和 Pixel。复现原始 ByteTrack 或历史 SA-SIoU 组合需要使用对应版本的实现。
 
 - `pakf_s1` 令中心测量噪声协方差系数保持为 `f = max(1e-6, 1 - score ** 0.1)`，宽高系数为 `sqrt(f)`。检测分数限制在 [0, 1]。关闭时四项都用 `f`。过程噪声规则和 MDRM 的零分投影不变。
 - `output_bound` 先分别取整左上角、宽和高，再将左上角向左、向上各移动 2 像素，保持取整后的右下边界。裁切到当前图像内，宽高至少 1 像素。返回数组前四列仍为 XYXY，坐标为整数值。关闭时返回原始浮点框。该操作不写回轨迹状态，导出 MOT 时无需再次修正。
@@ -17,7 +19,7 @@ YAML 和构造函数均默认开启 S1、关闭 Bound。消融 S1 后仍使用 X
 - `mdrm_history`（E3b）在低分关联代价上增加 `max(0, track_thresh - 历史均分)`。均分只统计连续段内此前成功关联的检测，不计建轨检测。没有历史时不加惩罚，重激活后从本次匹配重新累计。
 - `low_half_update`（Half）只对已匹配的低分检测减半八维状态修正量。协方差在原后验上补回先验与后验之差的四分之一。检测分数及原始匹配 IoU 保持不变。
 
-两项默认启用，可独立关闭。高分、未确认和重激活匹配不使用 Half 减半。
+两项默认启用。`low_update_mode: null` 继承 `low_half_update`，显式设为 `always`、`never` 或 `conditional` 则覆盖它。高分、未确认和重激活匹配不使用 Half 减半。
 
 ## 可选的 Lifecycle L3 Side
 
@@ -30,7 +32,7 @@ lifecycle_side:
   options: [false, true]
 ```
 
-通过 `create_tracker("bytetrack", per_class=False)` 加载配置。也可直接传入 `ByteTrack(lifecycle_side=True)`，此时沿用构造函数的阈值和 CMC 设置。复用冻结的 L3 配置请关闭 S1 和 Bound，保留 YAML 中的 SOF、E3b、Half 和原阈值。
+通过 `create_tracker("bytetrack", per_class=False)` 加载配置。也可直接传入 `ByteTrack(lifecycle_side=True)`，此时沿用构造函数的阈值和 CMC 设置。复用冻结的 L3 配置请关闭 S1 和 Bound，启用 XYWH PAKF 和 SOF，保留 E3b、Half 和原阈值。
 
 高分轮初次分配后，若 Lost 轨迹获配，Side 检查同列未分配行中代价最低的轨迹。该轨迹须为 Tracked、上一帧分数高于 `track_thresh`、代价不超过 `match_thresh`，且与原分配代价之差不超过 0.15。
 

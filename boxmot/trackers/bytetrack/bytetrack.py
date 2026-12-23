@@ -6,6 +6,7 @@ from typing import Optional
 import numpy as np
 
 from boxmot.motion.cmc import get_cmc_method
+from boxmot.motion.kalman_filters.aabb.xyah_kf import KalmanFilterXYAH
 from boxmot.trackers.basetracker import BaseTracker
 from boxmot.trackers.bytetrack.basetrack import BaseTrack, TrackState
 from boxmot.trackers.bytetrack.lifecycle_side import LifecycleSide
@@ -13,7 +14,7 @@ from boxmot.trackers.bytetrack.pakf import PAKalmanFilterXYWH
 from boxmot.trackers.bytetrack.sa_siou import sa_siou_distance
 from boxmot.trackers.bytetrack.uav_matching import mdrm_cost
 from boxmot.utils.matching import fuse_score, iou_distance, linear_assignment
-from boxmot.utils.ops import xywh2tlwh, xywh2xyxy, xyxy2tlwh, xyxy2xywh
+from boxmot.utils.ops import tlwh2xyah, xywh2tlwh, xywh2xyxy, xyxy2tlwh, xyxy2xywh
 
 
 def _bound_boxes(boxes: np.ndarray, width: int, height: int) -> np.ndarray:
@@ -29,16 +30,28 @@ def _bound_boxes(boxes: np.ndarray, width: int, height: int) -> np.ndarray:
 class STrack(BaseTrack):
     shared_kalman = PAKalmanFilterXYWH()
 
-    def __init__(self, det, max_obs):
+    def __init__(
+        self,
+        det,
+        max_obs,
+        use_xywh: bool = True,
+        mdrm_motion_xyah: bool = False,
+    ):
         # wait activate
         self.xywh = xyxy2xywh(det[0:4])  # (x1, y1, x2, y2) --> (xc, yc, w, h)
         self.tlwh = xywh2tlwh(self.xywh)  # (xc, yc, w, h) --> (t, l, w, h)
+        self.xyah = tlwh2xyah(self.tlwh)  # (t, l, w, h) --> (xc, yc, a, h)
+        self.use_xywh = bool(use_xywh)
+        self.mdrm_motion_xyah = bool(mdrm_motion_xyah)
         self.conf = det[4]
         self.cls = det[5]
         self.det_ind = det[6]
         self.max_obs = max_obs
         self.kalman_filter = None
         self.mean, self.covariance = None, None
+        # 仅供 MDRM motion gating 的独立原生 XYAH 状态；不参与输出或主预测。
+        self.mdrm_gating_filter = None
+        self.mdrm_gating_mean, self.mdrm_gating_covariance = None, None
         self.is_activated = False
         self.tracklet_len = 0
         self.history_observations = deque([], maxlen=self.max_obs)
@@ -49,11 +62,19 @@ class STrack(BaseTrack):
     def predict(self):
         mean_state = self.mean.copy()
         if self.state != TrackState.Tracked:
-            # XYWH 的宽、高均有独立速度，丢失时停止尺度外推。
-            mean_state[6:8] = 0
-        self.mean, self.covariance = self.kalman_filter.predict(
-            mean_state, self.covariance, self.previous_iou
-        )
+            # 丢失轨迹停止尺度或高度外推，保持原生 XYAH 的生命周期行为。
+            if self.use_xywh:
+                mean_state[6:8] = 0
+            else:
+                mean_state[7] = 0
+        if self.use_xywh:
+            self.mean, self.covariance = self.kalman_filter.predict(
+                mean_state, self.covariance, self.previous_iou
+            )
+        else:
+            self.mean, self.covariance = self.kalman_filter.predict(
+                mean_state, self.covariance
+            )
 
     @staticmethod
     def multi_predict(stracks):
@@ -62,18 +83,38 @@ class STrack(BaseTrack):
             multi_covariance = np.asarray([st.covariance for st in stracks])
             for i, st in enumerate(stracks):
                 if st.state != TrackState.Tracked:
-                    # 与单轨预测一致，丢失时停止宽高速度外推。
-                    multi_mean[i, 6:8] = 0
-            multi_mean, multi_covariance = STrack.shared_kalman.multi_predict(
-                multi_mean, multi_covariance, [st.previous_iou for st in stracks]
-            )
+                    if st.use_xywh:
+                        multi_mean[i, 6:8] = 0
+                    else:
+                        multi_mean[i, 7] = 0
+            kalman_filter = stracks[0].kalman_filter
+            if stracks[0].use_xywh:
+                multi_mean, multi_covariance = kalman_filter.multi_predict(
+                    multi_mean, multi_covariance, [st.previous_iou for st in stracks]
+                )
+            else:
+                multi_mean, multi_covariance = kalman_filter.multi_predict(
+                    multi_mean, multi_covariance
+                )
             for i, (mean, cov) in enumerate(zip(multi_mean, multi_covariance)):
                 stracks[i].mean = mean
                 stracks[i].covariance = cov
+                track = stracks[i]
+                if track.mdrm_motion_xyah and track.mdrm_gating_mean is not None:
+                    gating_mean = track.mdrm_gating_mean.copy()
+                    if track.state != TrackState.Tracked:
+                        # 与原生 XYAH 生命周期一致，失配时停止高度外推。
+                        gating_mean[7] = 0
+                    (
+                        track.mdrm_gating_mean,
+                        track.mdrm_gating_covariance,
+                    ) = track.mdrm_gating_filter.predict(
+                        gating_mean, track.mdrm_gating_covariance
+                    )
 
     @staticmethod
     def multi_gmc(stracks: list["STrack"], warp: np.ndarray) -> None:
-        """在 XYWH 状态中变换中心与中心速度，并同步传播协方差。"""
+        """变换中心与中心速度，并同步传播协方差。"""
         if not stracks:
             return
 
@@ -91,12 +132,28 @@ class STrack(BaseTrack):
             track.covariance = (
                 state_transform @ track.covariance @ state_transform.T
             )
+            if track.mdrm_motion_xyah and track.mdrm_gating_mean is not None:
+                gating_mean = track.mdrm_gating_mean.copy()
+                gating_mean[:2] = rotation @ gating_mean[:2] + translation
+                gating_mean[4:6] = rotation @ gating_mean[4:6]
+                track.mdrm_gating_mean = gating_mean
+                track.mdrm_gating_covariance = (
+                    state_transform
+                    @ track.mdrm_gating_covariance
+                    @ state_transform.T
+                )
 
     def activate(self, kalman_filter, frame_id):
         """Start a new tracklet"""
         self.kalman_filter = kalman_filter
         self.id = self.next_id()
-        self.mean, self.covariance = self.kalman_filter.initiate(self.xywh)
+        measurement = self.xywh if self.use_xywh else self.xyah
+        self.mean, self.covariance = self.kalman_filter.initiate(measurement)
+        if self.mdrm_motion_xyah:
+            self.mdrm_gating_filter = KalmanFilterXYAH()
+            self.mdrm_gating_mean, self.mdrm_gating_covariance = (
+                self.mdrm_gating_filter.initiate(self.xyah)
+            )
 
         self.tracklet_len = 0
         self.state = TrackState.Tracked
@@ -118,9 +175,19 @@ class STrack(BaseTrack):
         # 丢失期间的断点将历史分段，重激活观测是新段的首次匹配。
         self.match_count = 0
         self._record_match(new_track)
+        measurement = new_track.xywh if self.use_xywh else new_track.xyah
         self.mean, self.covariance = self.kalman_filter.update(
-            self.mean, self.covariance, new_track.xywh, new_track.conf
+            self.mean, self.covariance, measurement, new_track.conf
         )
+        if self.mdrm_motion_xyah:
+            self.mdrm_gating_mean, self.mdrm_gating_covariance = (
+                self.mdrm_gating_filter.update(
+                    self.mdrm_gating_mean,
+                    self.mdrm_gating_covariance,
+                    new_track.xyah,
+                    new_track.conf,
+                )
+            )
         self.tracklet_len = 0
         self.state = TrackState.Tracked
         self.is_activated = True
@@ -138,14 +205,25 @@ class STrack(BaseTrack):
         self.history_observations.append(self.xyxy)
 
         self._record_match(new_track)
+        measurement = new_track.xywh if self.use_xywh else new_track.xyah
         mean, covariance = self.kalman_filter.update(
-            self.mean, self.covariance, new_track.xywh, new_track.conf
+            self.mean, self.covariance, measurement, new_track.conf
         )
         if half_update:
             # 对 K/2 展开 Joseph 公式，需补回先验与后验协方差之差的四分之一。
             mean = mean + 0.5 * (self.mean - mean)
             covariance = covariance + 0.25 * (self.covariance - covariance)
         self.mean, self.covariance = mean, covariance
+        if self.mdrm_motion_xyah:
+            # gating 参考使用原生 XYAH 的完整更新，避免 PAKF 的 Half/S1 反馈进入距离。
+            self.mdrm_gating_mean, self.mdrm_gating_covariance = (
+                self.mdrm_gating_filter.update(
+                    self.mdrm_gating_mean,
+                    self.mdrm_gating_covariance,
+                    new_track.xyah,
+                    new_track.conf,
+                )
+            )
         self.state = TrackState.Tracked
         self.is_activated = True
 
@@ -161,7 +239,10 @@ class STrack(BaseTrack):
         if self.mean is None:
             ret = self.xywh.copy()  # (xc, yc, w, h)
         else:
-            ret = self.mean[:4].copy()  # kf (xc, yc, w, h)
+            ret = self.mean[:4].copy()
+            if not self.use_xywh:
+                # 原生 XYAH 状态中的第三项是宽高比，输出前还原成宽度。
+                ret[2] *= ret[3]
         ret = xywh2xyxy(ret)
         return ret
 
@@ -190,8 +271,16 @@ class ByteTrack(BaseTracker):
     - cmc_method (Optional[str]): 相机运动补偿方法；None 表示关闭。
     - mdrm_history (bool): 根据连续匹配的历史分数均值增加低分关联代价。
     - low_half_update (bool): 低分关联成功后将八维状态修正量减半。
+    - low_update_mode (str): 低分更新策略，可选 always、never、conditional。
     - lifecycle_side (bool): 按最近共现的相对位置复核高分轮 Lost 重激活，默认关闭。
     - pakf_s1 (bool): 分开调节中心和宽高测量噪声，默认开启。
+    - xywh_pakf (bool): 使用 XYWH + PAKF 状态；关闭时恢复原生 XYAH KF。
+    - pixel_geometry (bool): 三轮关联使用 Pixel 几何；关闭时使用原始 IoU。
+    - pixel_high (Optional[bool]): 高分关联是否使用 Pixel；None 时回退到 pixel_geometry。
+    - pixel_low (Optional[bool]): 低分 MDRM 关联是否使用 Pixel。默认关闭，需显式标定后开启。
+    - pixel_unconfirmed (Optional[bool]): 未确认轨迹关联是否使用 Pixel；None 时回退到 pixel_geometry。
+    - mdrm_enabled (bool): 开启低分 MDRM 融合；关闭时使用 1-G 和常规更新。
+    - mdrm_motion_xyah (bool): 仅用独立原生 XYAH 状态计算 MDRM motion gating。
     - output_bound (bool): 按整数 LTWH 修正并裁切输出框，默认关闭。
     
     Attributes:
@@ -215,8 +304,16 @@ class ByteTrack(BaseTracker):
         cmc_method: Optional[str] = None,
         mdrm_history: bool = True,
         low_half_update: bool = True,
+        low_update_mode: Optional[str] = None,
         lifecycle_side: bool = False,
         pakf_s1: bool = True,
+        xywh_pakf: bool = True,
+        pixel_geometry: bool = True,
+        pixel_high: Optional[bool] = None,
+        pixel_low: Optional[bool] = False,
+        pixel_unconfirmed: Optional[bool] = None,
+        mdrm_enabled: bool = True,
+        mdrm_motion_xyah: bool = False,
         output_bound: bool = False,
         **kwargs  # BaseTracker parameters
     ):
@@ -234,8 +331,26 @@ class ByteTrack(BaseTracker):
         self.min_conf = min_conf
         self.mdrm_history = mdrm_history
         self.low_half_update = low_half_update
+        if low_update_mode is None:
+            low_update_mode = "always" if low_half_update else "never"
+        if low_update_mode not in {"always", "never", "conditional"}:
+            raise ValueError("low_update_mode must be always, never, or conditional")
+        self.low_update_mode = low_update_mode
         self.lifecycle_side = lifecycle_side
         self.pakf_s1 = pakf_s1
+        self.xywh_pakf = bool(xywh_pakf)
+        self.pixel_geometry = bool(pixel_geometry)
+        # 阶段开关未提供时沿用原来的全局开关，保持旧配置行为不变。
+        # Pixel 几何与 MDRM 低分代价不是同一个接口。高分和未确认阶段
+        # 可继承总开关，低分阶段必须显式启用，避免把未经标定的
+        # SA-SIoU 直接接入 MDRM 的 motion/shape 融合和固定硬门限。
+        self.pixel_high = self.pixel_geometry if pixel_high is None else bool(pixel_high)
+        self.pixel_low = bool(pixel_low)
+        self.pixel_unconfirmed = (
+            self.pixel_geometry if pixel_unconfirmed is None else bool(pixel_unconfirmed)
+        )
+        self.mdrm_enabled = bool(mdrm_enabled)
+        self.mdrm_motion_xyah = bool(mdrm_motion_xyah)
         self.output_bound = output_bound
         self._side = LifecycleSide() if lifecycle_side else None
         self.track_thresh = track_thresh
@@ -243,7 +358,11 @@ class ByteTrack(BaseTracker):
         self.det_thresh = track_thresh  # Same as track_thresh
 
         # Motion model
-        self.kalman_filter = PAKalmanFilterXYWH(split_scale=pakf_s1)
+        self.kalman_filter = (
+            PAKalmanFilterXYWH(split_scale=pakf_s1)
+            if self.xywh_pakf
+            else KalmanFilterXYAH()
+        )
         
         self.active_tracks = []  # type: list[STrack]
         self.lost_stracks = []  # type: list[STrack]
@@ -252,6 +371,26 @@ class ByteTrack(BaseTracker):
         self.cmc_method = cmc_method
         cmc_cls = get_cmc_method(cmc_method)
         self.cmc = None if cmc_cls is None else cmc_cls()
+
+    def _low_half_update(self, cost: float, confidence: float) -> bool:
+        """仅对不可靠的低分匹配减小状态修正，避免重复抑制可靠观测。"""
+        if self.low_update_mode == "never":
+            return False
+        if self.low_update_mode == "always":
+            return True
+        # MDRM cost 已包含几何、运动、形状和历史惩罚。条件模式只让
+        # 边界低分匹配保守更新，可靠低分匹配使用完整 Kalman 更新。
+        reliable = float(confidence) >= 0.45 and float(cost) <= 0.35
+        return not reliable
+
+    def _association_distance(
+        self, tracks, detections, *, use_pixel: Optional[bool] = None
+    ):
+        """返回指定关联阶段的几何代价。"""
+        pixel_enabled = self.pixel_geometry if use_pixel is None else use_pixel
+        if pixel_enabled:
+            return sa_siou_distance(tracks, detections)
+        return iou_distance(tracks, detections)
 
     @BaseTracker.setup_decorator
     @BaseTracker.per_class_decorator
@@ -286,7 +425,15 @@ class ByteTrack(BaseTracker):
 
         if len(dets) > 0:
             """Detections"""
-            detections = [STrack(det, max_obs=self.max_obs) for det in dets]
+            detections = [
+                STrack(
+                    det,
+                    max_obs=self.max_obs,
+                    use_xywh=self.xywh_pakf,
+                    mdrm_motion_xyah=self.mdrm_motion_xyah,
+                )
+                for det in dets
+            ]
         else:
             detections = []
 
@@ -306,7 +453,7 @@ class ByteTrack(BaseTracker):
         if warp is not None:
             STrack.multi_gmc(strack_pool, warp)
             STrack.multi_gmc(unconfirmed, warp)
-        dists = sa_siou_distance(strack_pool, detections)
+        dists = self._association_distance(strack_pool, detections, use_pixel=self.pixel_high)
         # if not self.args.mot20:
         dists = fuse_score(dists, detections)
         matches, u_track, u_detection = linear_assignment(
@@ -334,7 +481,13 @@ class ByteTrack(BaseTracker):
         if len(dets_second) > 0:
             """Detections"""
             detections_second = [
-                STrack(det_second, max_obs=self.max_obs) for det_second in dets_second
+                STrack(
+                    det_second,
+                    max_obs=self.max_obs,
+                    use_xywh=self.xywh_pakf,
+                    mdrm_motion_xyah=self.mdrm_motion_xyah,
+                )
+                for det_second in dets_second
             ]
         else:
             detections_second = []
@@ -343,17 +496,35 @@ class ByteTrack(BaseTracker):
             for i in u_track
             if strack_pool[i].state == TrackState.Tracked
         ]
-        dists = mdrm_cost(
-            r_tracked_stracks, detections_second, self.frame_count,
-            history_threshold=self.track_thresh if self.mdrm_history else None,
-        )
+        if self.mdrm_enabled:
+            dists = mdrm_cost(
+                r_tracked_stracks,
+                detections_second,
+                self.frame_count,
+                history_threshold=self.track_thresh if self.mdrm_history else None,
+                use_pixel=self.pixel_low,
+                use_xywh=self.xywh_pakf,
+                motion_xyah=self.mdrm_motion_xyah,
+            )
+        else:
+            dists = self._association_distance(
+                r_tracked_stracks, detections_second, use_pixel=self.pixel_low
+            )
         matches, u_track, u_detection_second = linear_assignment(dists, thresh=0.5)
         self.uav_stats["low_matches"] += len(matches)
         for itracked, idet in matches:
             track = r_tracked_stracks[itracked]
             det = detections_second[idet]
             if track.state == TrackState.Tracked:
-                track.update(det, self.frame_count, half_update=self.low_half_update)
+                track.update(
+                    det,
+                    self.frame_count,
+                    half_update=(
+                        self._low_half_update(dists[itracked, idet], det.conf)
+                        if self.mdrm_enabled
+                        else False
+                    ),
+                )
                 activated_starcks.append(track)
             else:
                 track.re_activate(det, self.frame_count, new_id=False)
@@ -367,7 +538,9 @@ class ByteTrack(BaseTracker):
 
         """Deal with unconfirmed tracks, usually tracks with only one beginning frame"""
         detections = [detections[i] for i in u_detection]
-        dists = sa_siou_distance(unconfirmed, detections)
+        dists = self._association_distance(
+            unconfirmed, detections, use_pixel=self.pixel_unconfirmed
+        )
         # if not self.args.mot20:
         dists = fuse_score(dists, detections)
         matches, u_unconfirmed, u_detection = linear_assignment(dists, thresh=0.7)

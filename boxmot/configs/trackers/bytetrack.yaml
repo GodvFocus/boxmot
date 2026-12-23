@@ -25,7 +25,7 @@ frame_rate:
 
 cmc_method:
   type: choice
-  default: sof
+  default: null
   options: [null, ecc, sof]
 
 mdrm_history:
@@ -38,9 +38,51 @@ low_half_update:
   default: true
   options: [true, false]
 
+low_update_mode:
+  type: choice
+  default: null  # 继承 low_half_update，A23 对所有低分匹配使用 Half
+  options: [null, always, never, conditional]
+
 pakf_s1:
   type: choice
   default: true
+  options: [true, false]
+
+xywh_pakf:
+  type: choice
+  default: false
+  options: [true, false]
+
+pixel_geometry:
+  type: choice
+  default: true
+  options: [true, false]
+
+# 三个关联阶段分别配置，A23 显式开启三阶段 Pixel。
+pixel_high:
+  type: choice
+  default: true
+  options: [true, false]
+
+pixel_low:
+  type: choice
+  default: true
+  options: [true, false]
+
+pixel_unconfirmed:
+  type: choice
+  default: true
+  options: [true, false]
+
+mdrm_enabled:
+  type: choice
+  default: true
+  options: [true, false]
+
+# 仅隔离 MDRM motion gating 的参考状态，不改变主跟踪预测。
+mdrm_motion_xyah:
+  type: choice
+  default: false
   options: [true, false]
 
 output_bound:
