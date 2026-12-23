@@ -40,7 +40,7 @@ low_half_update:
 
 low_update_mode:
   type: choice
-  default: null  # 继承 low_half_update，A23 对所有低分匹配使用 Half
+  default: null  # 继承 low_half_update，A23-H1 对所有低分匹配使用 Half
   options: [null, always, never, conditional]
 
 pakf_s1:
@@ -58,8 +58,14 @@ pixel_geometry:
   default: true
   options: [true, false]
 
-# 三个关联阶段分别配置，A23 显式开启三阶段 Pixel。
+# 三个关联阶段分别配置，A23-H1 显式开启三阶段 Pixel。
 pixel_high:
+  type: choice
+  default: true
+  options: [true, false]
+
+# 仅在高分 Pixel 开启时生效，关闭可回到 A23。
+pixel_h1:
   type: choice
   default: true
   options: [true, false]

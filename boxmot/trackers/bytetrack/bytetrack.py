@@ -277,6 +277,7 @@ class ByteTrack(BaseTracker):
     - xywh_pakf (bool): 使用 XYWH + PAKF 状态；关闭时恢复原生 XYAH KF。
     - pixel_geometry (bool): 三轮关联使用 Pixel 几何；关闭时使用原始 IoU。
     - pixel_high (Optional[bool]): 高分关联是否使用 Pixel；None 时回退到 pixel_geometry。
+    - pixel_h1 (bool): 高分 Pixel 分配后补回双向唯一的活跃轨迹匹配。
     - pixel_low (Optional[bool]): 低分 MDRM 关联是否使用 Pixel。默认关闭，需显式标定后开启。
     - pixel_unconfirmed (Optional[bool]): 未确认轨迹关联是否使用 Pixel；None 时回退到 pixel_geometry。
     - mdrm_enabled (bool): 开启低分 MDRM 融合；关闭时使用 1-G 和常规更新。
@@ -315,6 +316,7 @@ class ByteTrack(BaseTracker):
         mdrm_enabled: bool = True,
         mdrm_motion_xyah: bool = False,
         output_bound: bool = False,
+        pixel_h1: bool = False,
         **kwargs  # BaseTracker parameters
     ):
         # Capture all init params for logging
@@ -345,6 +347,7 @@ class ByteTrack(BaseTracker):
         # 可继承总开关，低分阶段必须显式启用，避免把未经标定的
         # SA-SIoU 直接接入 MDRM 的 motion/shape 融合和固定硬门限。
         self.pixel_high = self.pixel_geometry if pixel_high is None else bool(pixel_high)
+        self.pixel_h1 = pixel_h1
         self.pixel_low = bool(pixel_low)
         self.pixel_unconfirmed = (
             self.pixel_geometry if pixel_unconfirmed is None else bool(pixel_unconfirmed)
@@ -391,6 +394,36 @@ class ByteTrack(BaseTracker):
         if pixel_enabled:
             return sa_siou_distance(tracks, detections)
         return iou_distance(tracks, detections)
+
+    def _recover_pixel_matches(
+        self, tracks, detections, pixel_cost, matches, unmatched_tracks, unmatched_dets
+    ):
+        """H1 只追加空闲端点间的匹配，保留首次分配及剩余端点顺序。"""
+        recent = [
+            i for i in unmatched_tracks
+            if tracks[i].state == TrackState.Tracked
+            and tracks[i].end_frame == self.frame_count - 1
+        ]
+        if not recent or not len(unmatched_dets):
+            return matches, unmatched_tracks, unmatched_dets
+
+        # 已匹配轨迹和 Lost 也可能形成竞争，唯一性必须在原始全池判断。
+        raw_iou = 1.0 - iou_distance(tracks, detections)
+        scores = np.asarray([det.conf for det in detections], dtype=np.float64)
+        feasible = 1.0 - raw_iou * scores[None, :] <= self.match_thresh
+        unique = feasible & (feasible.sum(axis=1, keepdims=True) == 1)
+        unique &= feasible.sum(axis=0, keepdims=True) == 1
+        unique &= pixel_cost > self.match_thresh
+        rows, cols = np.nonzero(unique[np.ix_(recent, unmatched_dets)])
+        if not rows.size:
+            return matches, unmatched_tracks, unmatched_dets
+
+        added = np.column_stack((np.asarray(recent)[rows], np.asarray(unmatched_dets)[cols]))
+        return (
+            np.vstack((np.asarray(matches, dtype=int).reshape(-1, 2), added)),
+            np.asarray(unmatched_tracks)[~np.isin(unmatched_tracks, added[:, 0])],
+            np.delete(unmatched_dets, cols),
+        )
 
     @BaseTracker.setup_decorator
     @BaseTracker.per_class_decorator
@@ -459,6 +492,10 @@ class ByteTrack(BaseTracker):
         matches, u_track, u_detection = linear_assignment(
             dists, thresh=self.match_thresh
         )
+        if self.pixel_high and self.pixel_h1:
+            matches, u_track, u_detection = self._recover_pixel_matches(
+                strack_pool, detections, dists, matches, u_track, u_detection
+            )
         if self._side is not None:
             matches, u_track = self._side.reassign(
                 self.frame_count, warp, strack_pool, detections, dists,

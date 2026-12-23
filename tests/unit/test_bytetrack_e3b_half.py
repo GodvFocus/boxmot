@@ -72,7 +72,7 @@ def test_history_switch_controls_low_assignment(enabled):
     assert len(result) == (0 if enabled else 1)
 
 
-def test_bytetrack_yaml_loads_a23():
+def test_bytetrack_yaml_loads_a23_h1():
     from boxmot.motion.kalman_filters.aabb.xyah_kf import KalmanFilterXYAH
 
     tracker = create_tracker("bytetrack", per_class=False)
@@ -80,7 +80,7 @@ def test_bytetrack_yaml_loads_a23():
     assert tracker.track_thresh == 0.6
     assert tracker.mdrm_history and tracker.low_half_update
     assert not tracker.xywh_pakf and isinstance(tracker.kalman_filter, KalmanFilterXYAH)
-    assert tracker.pixel_high and tracker.pixel_low and tracker.pixel_unconfirmed
+    assert tracker.pixel_h1 and tracker.pixel_high and tracker.pixel_low and tracker.pixel_unconfirmed
     assert tracker.mdrm_enabled and not tracker.mdrm_motion_xyah
     assert tracker.low_update_mode == "always"
     assert not tracker.output_bound and not tracker.lifecycle_side
