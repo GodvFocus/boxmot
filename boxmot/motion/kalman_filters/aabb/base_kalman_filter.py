@@ -138,6 +138,10 @@ class BaseKalmanFilter:
         """
         projected_mean, projected_cov = self.project(mean, covariance, confidence)
 
+        return self._correct(mean, covariance, measurement, projected_mean, projected_cov)
+
+    def _correct(self, mean, covariance, measurement, projected_mean, projected_cov):
+        """复用同一增益计算，允许子类调整投影协方差。"""
         chol_factor, lower = scipy.linalg.cho_factor(
             projected_cov, lower=True, check_finite=False
         )

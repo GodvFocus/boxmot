@@ -218,6 +218,8 @@ boxmot track yolov8n osnet_x0_25_msmt17 hybridsort
 
 ByteTrack 默认 YAML 的 A23-H1 基线使用原生 XYAH、三阶段 Pixel（高分启用 H1 补配） 和低分 MDRM E3b + Half，关闭 SOF、Bound 和 Lifecycle Side。配置与消融开关见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
 
+在 A23-H1 的 YAML 中将 `motion_s` 的 `default` 设为 `true` 可启用 S。保持 `xywh_pakf: false` 和 `cmc_method: null`。
+
 </details>
 
 <details>

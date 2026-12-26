@@ -3,6 +3,22 @@
 
 默认 YAML 的 A23-H1 基线使用原生 XYAH、三阶段 Pixel（高分启用 H1 补配） 和低分 MDRM E3b + Half，关闭 SOF、Bound 和 Lifecycle Side。DSI 未接入。使用 `create_tracker("bytetrack", per_class=False)` 加载完整基线。直接调用 `ByteTrack()` 时仍使用构造函数的阈值且 CMC 默认关闭。
 
+## 短时运动记忆与尺寸观测 S
+
+在 A23-H1 的 YAML 中将 `motion_s` 的 `default` 设为 `true` 可启用 S。保持 `xywh_pakf: false` 和 `cmc_method: null`。默认关闭，和旧 PAKF 的 `pakf_s1` 相互独立。直接构造可用 `ByteTrack(motion_s=True, xywh_pakf=False)`，其余参数仍是构造函数默认值。
+
+S 在 XYAH 状态后增加两维短时位移，预测时每帧保留一半，并与中心位置共享过程扰动。首轮已确认活跃轨迹匹配时，计算其他高分框在四条边上的覆盖并集。覆盖比对侧更高且向内收缩的边为宽高比和高度增加联合观测噪声。低分、重激活和未确认更新仍用原观测规则。启用 S 不会自动打开 Pixel 或 MDRM。
+
+|组合|motion_s|Pixel 五个开关|mdrm_enabled|
+|---|---|---|---|
+|A23-H1|关|开|开|
+|S 单独|开|关|关|
+|S + MDRM|开|关|开|
+|S + Pixel|开|开|关|
+|S + MDRM + Pixel|开|开|开|
+
+Pixel 的五个开关为 `pixel_geometry`、`pixel_high`、`pixel_low`、`pixel_unconfirmed`、`pixel_h1`。MDRM 开启时保留历史惩罚与低分 Half，关闭时低分完整更新。
+
 高分、低分 MDRM 和未确认匹配均使用 Pixel，重复轨迹清理保留原始 IoU。输入为原图像素坐标。Pixel 保留 IoU 和纵向区间 IoU 的乘积，并乘以形状因子 `exp(-d)`。设宽高比为 `r=w/h`，`D=|r₁−r₂|`，`L=|f(r₁)−f(r₂)|`，其中 `f(r)=min(r,1)+ln(max(r,1))`。按宽高各一像素的扰动假设，取 `U²=Σ(1+rᵢ²)/max(hᵢ,1)²`，形状距离为 `d=D−(D−L)·U²/(U²+D²)`。同样的宽高比变化对小框的惩罚更轻。
 
 ## Pixel 高分补配（H1）

@@ -10,6 +10,7 @@ from boxmot.motion.kalman_filters.aabb.xyah_kf import KalmanFilterXYAH
 from boxmot.trackers.basetracker import BaseTracker
 from boxmot.trackers.bytetrack.basetrack import BaseTrack, TrackState
 from boxmot.trackers.bytetrack.lifecycle_side import LifecycleSide
+from boxmot.trackers.bytetrack.memory import MemoryFilter, size_noise
 from boxmot.trackers.bytetrack.pakf import PAKalmanFilterXYWH
 from boxmot.trackers.bytetrack.sa_siou import sa_siou_distance
 from boxmot.trackers.bytetrack.uav_matching import mdrm_cost
@@ -198,7 +199,7 @@ class STrack(BaseTrack):
         self.cls = new_track.cls
         self.det_ind = new_track.det_ind
 
-    def update(self, new_track: "STrack", frame_id: int, *, half_update: bool = False) -> None:
+    def update(self, new_track: "STrack", frame_id: int, *, half_update: bool = False, extra_size_noise: Optional[np.ndarray] = None) -> None:
         """由关联轮次选择是否减半修正，保留真实检测分数和匹配历史。"""
         self.frame_id = frame_id
         self.tracklet_len += 1
@@ -206,9 +207,14 @@ class STrack(BaseTrack):
 
         self._record_match(new_track)
         measurement = new_track.xywh if self.use_xywh else new_track.xyah
-        mean, covariance = self.kalman_filter.update(
-            self.mean, self.covariance, measurement, new_track.conf
-        )
+        if extra_size_noise is None:
+            mean, covariance = self.kalman_filter.update(
+                self.mean, self.covariance, measurement, new_track.conf
+            )
+        else:
+            mean, covariance = self.kalman_filter.update_size(
+                self.mean, self.covariance, measurement, new_track.conf, extra_size_noise
+            )
         if half_update:
             # 对 K/2 展开 Joseph 公式，需补回先验与后验协方差之差的四分之一。
             mean = mean + 0.5 * (self.mean - mean)
@@ -273,6 +279,7 @@ class ByteTrack(BaseTracker):
     - low_half_update (bool): 低分关联成功后将八维状态修正量减半。
     - low_update_mode (str): 低分更新策略，可选 always、never、conditional。
     - lifecycle_side (bool): 按最近共现的相对位置复核高分轮 Lost 重激活，默认关闭。
+    - motion_s (bool): 启用十维短时运动记忆及边缘尺寸观测。
     - pakf_s1 (bool): 分开调节中心和宽高测量噪声，默认开启。
     - xywh_pakf (bool): 使用 XYWH + PAKF 状态；关闭时恢复原生 XYAH KF。
     - pixel_geometry (bool): 三轮关联使用 Pixel 几何；关闭时使用原始 IoU。
@@ -317,6 +324,7 @@ class ByteTrack(BaseTracker):
         mdrm_motion_xyah: bool = False,
         output_bound: bool = False,
         pixel_h1: bool = False,
+        motion_s: bool = False,
         **kwargs  # BaseTracker parameters
     ):
         # Capture all init params for logging
@@ -360,12 +368,15 @@ class ByteTrack(BaseTracker):
         self.match_thresh = match_thresh
         self.det_thresh = track_thresh  # Same as track_thresh
 
-        # Motion model
-        self.kalman_filter = (
-            PAKalmanFilterXYWH(split_scale=pakf_s1)
-            if self.xywh_pakf
-            else KalmanFilterXYAH()
-        )
+        self.motion_s = motion_s
+        if motion_s:
+            if self.xywh_pakf or cmc_method:
+                raise ValueError("motion_s 需要 xywh_pakf=False 且 cmc_method=None")
+            self.kalman_filter = MemoryFilter()
+        elif self.xywh_pakf:
+            self.kalman_filter = PAKalmanFilterXYWH(split_scale=pakf_s1)
+        else:
+            self.kalman_filter = KalmanFilterXYAH()
         
         self.active_tracks = []  # type: list[STrack]
         self.lost_stracks = []  # type: list[STrack]
@@ -502,12 +513,19 @@ class ByteTrack(BaseTracker):
                 matches, u_track, self.track_thresh, self.match_thresh,
             )
 
+        # 首轮全部高分框参与覆盖估计，包含未分配的邻框。
+        if self.motion_s:
+            high_boxes = np.asarray([d.xyxy for d in detections], dtype=np.float64)
         self.uav_stats["high_matches"] += len(matches)
         for itracked, idet in matches:
             track = strack_pool[itracked]
             det = detections[idet]
             if track.state == TrackState.Tracked:
-                track.update(detections[idet], self.frame_count)
+                if self.motion_s and track.is_activated:
+                    extra = size_noise(track.xyxy, high_boxes[idet], track.mean[3], high_boxes, idet)
+                    track.update(det, self.frame_count, extra_size_noise=extra)
+                else:
+                    track.update(det, self.frame_count)
                 activated_starcks.append(track)
             else:
                 track.re_activate(det, self.frame_count, new_id=False)

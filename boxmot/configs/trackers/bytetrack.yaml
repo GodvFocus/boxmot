@@ -48,6 +48,11 @@ pakf_s1:
   default: true
   options: [true, false]
 
+motion_s:
+  type: choice
+  default: false  # 保留 A23-H1，启用 S 时使用 XYAH 且关闭 CMC
+  options: [false, true]
+
 xywh_pakf:
   type: choice
   default: false

@@ -129,6 +129,8 @@ boxmot/
 
 **ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 YAML。A23-H1 基线使用原生 XYAH、三阶段 Pixel（高分启用 H1 补配） 和低分 MDRM E3b + Half，关闭 SOF、Bound 和 Lifecycle Side。直接构造 `ByteTrack()` 使用独立阈值、XYWH PAKF 和高分、未确认两阶段 Pixel。传入 `evolve_param_dict` 会替换 YAML 参数。
 
+在 A23-H1 的 YAML 中将 `motion_s` 的 `default` 设为 `true` 可启用 S。保持 `xywh_pakf: false` 和 `cmc_method: null`。
+
 `pakf_s1` 仅在启用 `xywh_pakf` 时生效，控制宽高测量噪声。仅在显式开启 `output_bound` 时执行输出框整数化、左上扩展和边界裁切。下表仅列出低分关联开关。
 
 | 组合 | `mdrm_history` | `low_half_update` |
