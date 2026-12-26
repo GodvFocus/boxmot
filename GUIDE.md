@@ -127,9 +127,9 @@ boxmot/
 | `boosttrack.yaml` | BoostTrack |
 | `imprassoc.yaml` | ImprAssoc |
 
-**ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 YAML。A23-H1 基线使用原生 XYAH、三阶段 Pixel（高分启用 H1 补配） 和低分 MDRM E3b + Half，关闭 SOF、Bound 和 Lifecycle Side。直接构造 `ByteTrack()` 使用独立阈值、XYWH PAKF 和高分、未确认两阶段 Pixel。传入 `evolve_param_dict` 会替换 YAML 参数。
+**ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 YAML。SMP 组合使用 S（十维运动记忆与尺寸联合观测）、三阶段 Pixel（高分启用 H1 补配）和低分 MDRM E3b + Half，关闭 SOF、Bound 和 Lifecycle Side。直接构造 `ByteTrack()` 使用独立阈值、XYWH PAKF 和高分、未确认两阶段 Pixel。传入 `evolve_param_dict` 会替换 YAML 参数。
 
-在 A23-H1 的 YAML 中将 `motion_s` 的 `default` 设为 `true` 可启用 S。保持 `xywh_pakf: false` 和 `cmc_method: null`。
+默认开启 `motion_s`，将其 `default` 设为 `false` 可恢复 A23-H1。保持 `xywh_pakf: false` 和 `cmc_method: null`。
 
 `pakf_s1` 仅在启用 `xywh_pakf` 时生效，控制宽高测量噪声。仅在显式开启 `output_bound` 时执行输出框整数化、左上扩展和边界裁切。下表仅列出低分关联开关。
 
@@ -139,9 +139,9 @@ boxmot/
 | E3b | true | false |
 | E3b + Half | true | true |
 
-关闭 `pixel_h1` 并将 `cmc_method` 设为 `sof` 可切换到 P0。表中组合使用 `low_update_mode: null` 继承 Half 开关。Half 仅改变低分观测的滤波修正，与模型的半精度推理开关无关。
+关闭 `motion_s` 和 `pixel_h1` 并将 `cmc_method` 设为 `sof` 可切换到 P0。表中组合使用 `low_update_mode: null` 继承 Half 开关。Half 仅改变低分观测的滤波修正，与模型的半精度推理开关无关。
 
-**可选的 Lifecycle L3 Side** 默认关闭。复现冻结的 L3 组合时，在 `bytetrack.yaml` 中启用 `lifecycle_side`、XYWH PAKF 和 SOF，关闭 H1、S1 和 Bound，保留其他默认参数和 `per_class=False`。详见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
+**可选的 Lifecycle L3 Side** 默认关闭。复现冻结的 L3 组合时，在 `bytetrack.yaml` 中启用 `lifecycle_side`、XYWH PAKF 和 SOF，关闭 `motion_s`、H1、S1 和 Bound，保留其他默认参数和 `per_class=False`。详见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
 
 **数据集配置**（`datasets/*.yaml`）— 定义数据集下载地址、路径、评估类别：
 

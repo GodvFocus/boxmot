@@ -24,7 +24,7 @@ def test_default_and_yaml_opt_in():
     cfg = yaml.safe_load(get_tracker_config("bytetrack").read_text(encoding="utf-8"))
     params = {key: value["default"] for key, value in cfg.items()}
     assert params["lifecycle_side"] is False
-    params.update(lifecycle_side=True, cmc_method="sof", xywh_pakf=True, pakf_s1=False)
+    params.update(motion_s=False, lifecycle_side=True, cmc_method="sof", xywh_pakf=True, pakf_s1=False)
     tracker = create_tracker("bytetrack", evolve_param_dict=params, per_class=False)
     assert tracker.lifecycle_side and isinstance(tracker._side, LifecycleSide)
     assert tracker.mdrm_history and tracker.low_half_update and tracker.cmc_method == "sof"
