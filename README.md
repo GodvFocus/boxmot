@@ -216,9 +216,7 @@ boxmot track yolov8n osnet_x0_25_msmt17 boosttrack
 boxmot track yolov8n osnet_x0_25_msmt17 hybridsort
 ```
 
-ByteTrack 默认 YAML 的 SMP 组合使用 S（十维运动记忆与尺寸联合观测）、三阶段 Pixel（高分启用 H1 补配）和低分 MDRM E3b + Half，关闭 SOF、Bound 和 Lifecycle Side。配置与消融开关见 [ByteTrack 配置说明](docs/trackers/bytetrack.md)。
-
-默认开启 `motion_s`，将其 `default` 设为 `false` 可恢复 A23-H1。保持 `xywh_pakf: false` 和 `cmc_method: null`。
+ByteTrack 默认 YAML 启用 S+A（O8）。`motion_s` 控制十维运动记忆与尺寸观测，`association_a` 控制联合数据关联。两个开关可独立切换。使用 `create_tracker("bytetrack", per_class=False)` 加载默认配置。详见 [ByteTrack 配置与四组消融](docs/trackers/bytetrack.md)。
 
 </details>
 

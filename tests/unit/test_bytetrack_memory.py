@@ -59,9 +59,9 @@ def test_s_combinations(pixel, mdrm):
 def test_s_config():
     tracker = create_tracker("bytetrack", per_class=False)
     assert tracker.motion_s and isinstance(tracker.kalman_filter, MemoryFilter)
-    assert tracker.mdrm_enabled and tracker.low_update_mode == "always"
-    assert tracker.pixel_high and tracker.pixel_low and tracker.pixel_unconfirmed
-    assert tracker.pixel_h1 and not tracker.xywh_pakf and tracker.cmc is None
+    assert tracker.association_a and not tracker.mdrm_enabled and tracker.low_update_mode == "never"
+    assert not (tracker.pixel_high or tracker.pixel_low or tracker.pixel_unconfirmed)
+    assert not tracker.pixel_h1 and not tracker.xywh_pakf and tracker.cmc is None
     with pytest.raises(ValueError, match="motion_s"):
         ByteTrack(motion_s=True, xywh_pakf=True)
     with pytest.raises(ValueError, match="motion_s"):

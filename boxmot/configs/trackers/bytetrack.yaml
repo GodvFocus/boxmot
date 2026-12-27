@@ -28,20 +28,10 @@ cmc_method:
   default: null
   options: [null, ecc, sof]
 
-mdrm_history:
+association_a:
   type: choice
-  default: true
-  options: [true, false]
-
-low_half_update:
-  type: choice
-  default: true
-  options: [true, false]
-
-low_update_mode:
-  type: choice
-  default: null  # 继承 low_half_update，SMP 对所有低分匹配使用 Half
-  options: [null, always, never, conditional]
+  default: true  # O8 联合关联，关闭后使用 IoU
+  options: [false, true]
 
 pakf_s1:
   type: choice
@@ -50,48 +40,10 @@ pakf_s1:
 
 motion_s:
   type: choice
-  default: true  # 默认 SMP，关闭后恢复 A23-H1
+  default: true  # 十维运动记忆，关闭后使用原生 XYAH
   options: [false, true]
 
 xywh_pakf:
-  type: choice
-  default: false
-  options: [true, false]
-
-pixel_geometry:
-  type: choice
-  default: true
-  options: [true, false]
-
-# 三个关联阶段分别配置，SMP 显式开启三阶段 Pixel。
-pixel_high:
-  type: choice
-  default: true
-  options: [true, false]
-
-# 仅在高分 Pixel 开启时生效，同时关闭 motion_s 和 H1 可回到 A23。
-pixel_h1:
-  type: choice
-  default: true
-  options: [true, false]
-
-pixel_low:
-  type: choice
-  default: true
-  options: [true, false]
-
-pixel_unconfirmed:
-  type: choice
-  default: true
-  options: [true, false]
-
-mdrm_enabled:
-  type: choice
-  default: true
-  options: [true, false]
-
-# 仅隔离 MDRM motion gating 的参考状态，不改变主跟踪预测。
-mdrm_motion_xyah:
   type: choice
   default: false
   options: [true, false]

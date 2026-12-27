@@ -8,6 +8,7 @@ import numpy as np
 from boxmot.motion.cmc import get_cmc_method
 from boxmot.motion.kalman_filters.aabb.xyah_kf import KalmanFilterXYAH
 from boxmot.trackers.basetracker import BaseTracker
+from boxmot.trackers.bytetrack.association import association_cost
 from boxmot.trackers.bytetrack.basetrack import BaseTrack, TrackState
 from boxmot.trackers.bytetrack.lifecycle_side import LifecycleSide
 from boxmot.trackers.bytetrack.memory import MemoryFilter, size_noise
@@ -279,6 +280,7 @@ class ByteTrack(BaseTracker):
     - low_half_update (bool): 低分关联成功后将八维状态修正量减半。
     - low_update_mode (str): 低分更新策略，可选 always、never、conditional。
     - lifecycle_side (bool): 按最近共现的相对位置复核高分轮 Lost 重激活，默认关闭。
+    - association_a (bool): 开启联合关联 A，关闭使用 IoU，未指定时兼容旧配置。
     - motion_s (bool): 启用十维短时运动记忆及边缘尺寸观测。
     - pakf_s1 (bool): 分开调节中心和宽高测量噪声，默认开启。
     - xywh_pakf (bool): 使用 XYWH + PAKF 状态；关闭时恢复原生 XYAH KF。
@@ -315,7 +317,7 @@ class ByteTrack(BaseTracker):
         low_update_mode: Optional[str] = None,
         lifecycle_side: bool = False,
         pakf_s1: bool = True,
-        xywh_pakf: bool = True,
+        xywh_pakf: Optional[bool] = None,
         pixel_geometry: bool = True,
         pixel_high: Optional[bool] = None,
         pixel_low: Optional[bool] = False,
@@ -325,8 +327,21 @@ class ByteTrack(BaseTracker):
         output_bound: bool = False,
         pixel_h1: bool = False,
         motion_s: bool = False,
+        association_a: Optional[bool] = None,
         **kwargs  # BaseTracker parameters
     ):
+        # 未指定 A 的历史配置沿用原构造默认值。显式 S/A 模式只走对应的两条关联路径。
+        if xywh_pakf is None:
+            xywh_pakf = association_a is None
+        if association_a is not None:
+            pixel_geometry = pixel_high = pixel_low = pixel_unconfirmed = pixel_h1 = False
+            mdrm_enabled = mdrm_motion_xyah = mdrm_history = low_half_update = False
+            low_update_mode = "never"
+        if association_a:
+            if xywh_pakf or lifecycle_side:
+                raise ValueError("association_a 需要 XYAH 观测且关闭 lifecycle_side")
+            if not (0 < track_thresh <= 1 and 0 <= match_thresh < 1):
+                raise ValueError("association_a 需要 0 < track_thresh <= 1 且 0 <= match_thresh < 1")
         # Capture all init params for logging
         init_args = {k: v for k, v in locals().items() if k not in ('self', 'kwargs')}
         super().__init__(**init_args, _tracker_name='ByteTrack', **kwargs)
@@ -368,6 +383,7 @@ class ByteTrack(BaseTracker):
         self.match_thresh = match_thresh
         self.det_thresh = track_thresh  # Same as track_thresh
 
+        self.association_a = bool(association_a)
         self.motion_s = motion_s
         if motion_s:
             if self.xywh_pakf or cmc_method:
@@ -396,6 +412,32 @@ class ByteTrack(BaseTracker):
         # 边界低分匹配保守更新，可靠低分匹配使用完整 Kalman 更新。
         reliable = float(confidence) >= 0.45 and float(cost) <= 0.35
         return not reliable
+
+    def _assign(self, tracks, detections, stage):
+        """统一三阶段分配，保留原配置的分数融合和门限。"""
+        limit, floor, pixel = {
+            "high": (self.match_thresh, 1.0 - self.match_thresh, self.pixel_high),
+            "low": (0.5, 0.5, self.pixel_low),
+            "unconfirmed": (0.7, 0.3, self.pixel_unconfirmed),
+        }[stage]
+        if self.association_a:
+            costs = association_cost(
+                tracks, detections, self.frame_count, self.track_thresh, floor,
+            )
+            limit = 1.0
+        elif stage == "low" and self.mdrm_enabled:
+            costs = mdrm_cost(
+                tracks, detections, self.frame_count,
+                history_threshold=self.track_thresh if self.mdrm_history else None,
+                use_pixel=self.pixel_low,
+                use_xywh=self.xywh_pakf,
+                motion_xyah=self.mdrm_motion_xyah,
+            )
+        else:
+            costs = self._association_distance(tracks, detections, use_pixel=pixel)
+            if stage != "low":
+                costs = fuse_score(costs, detections)
+        return costs, linear_assignment(costs, thresh=limit)
 
     def _association_distance(
         self, tracks, detections, *, use_pixel: Optional[bool] = None
@@ -497,12 +539,7 @@ class ByteTrack(BaseTracker):
         if warp is not None:
             STrack.multi_gmc(strack_pool, warp)
             STrack.multi_gmc(unconfirmed, warp)
-        dists = self._association_distance(strack_pool, detections, use_pixel=self.pixel_high)
-        # if not self.args.mot20:
-        dists = fuse_score(dists, detections)
-        matches, u_track, u_detection = linear_assignment(
-            dists, thresh=self.match_thresh
-        )
+        dists, (matches, u_track, u_detection) = self._assign(strack_pool, detections, "high")
         if self.pixel_high and self.pixel_h1:
             matches, u_track, u_detection = self._recover_pixel_matches(
                 strack_pool, detections, dists, matches, u_track, u_detection
@@ -551,21 +588,9 @@ class ByteTrack(BaseTracker):
             for i in u_track
             if strack_pool[i].state == TrackState.Tracked
         ]
-        if self.mdrm_enabled:
-            dists = mdrm_cost(
-                r_tracked_stracks,
-                detections_second,
-                self.frame_count,
-                history_threshold=self.track_thresh if self.mdrm_history else None,
-                use_pixel=self.pixel_low,
-                use_xywh=self.xywh_pakf,
-                motion_xyah=self.mdrm_motion_xyah,
-            )
-        else:
-            dists = self._association_distance(
-                r_tracked_stracks, detections_second, use_pixel=self.pixel_low
-            )
-        matches, u_track, u_detection_second = linear_assignment(dists, thresh=0.5)
+        dists, (matches, u_track, u_detection_second) = self._assign(
+            r_tracked_stracks, detections_second, "low"
+        )
         self.uav_stats["low_matches"] += len(matches)
         for itracked, idet in matches:
             track = r_tracked_stracks[itracked]
@@ -593,12 +618,9 @@ class ByteTrack(BaseTracker):
 
         """Deal with unconfirmed tracks, usually tracks with only one beginning frame"""
         detections = [detections[i] for i in u_detection]
-        dists = self._association_distance(
-            unconfirmed, detections, use_pixel=self.pixel_unconfirmed
+        _, (matches, u_unconfirmed, u_detection) = self._assign(
+            unconfirmed, detections, "unconfirmed"
         )
-        # if not self.args.mot20:
-        dists = fuse_score(dists, detections)
-        matches, u_unconfirmed, u_detection = linear_assignment(dists, thresh=0.7)
         for itracked, idet in matches:
             unconfirmed[itracked].update(detections[idet], self.frame_count)
             activated_starcks.append(unconfirmed[itracked])
