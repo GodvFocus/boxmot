@@ -127,7 +127,7 @@ boxmot/
 | `boosttrack.yaml` | BoostTrack |
 | `imprassoc.yaml` | ImprAssoc |
 
-**ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 S+A（O8）。在 `boxmot/configs/trackers/bytetrack.yaml` 中分别修改 `motion_s.default` 与 `association_a.default`。关闭 S 使用八维 XYAH；关闭 A 使用 IoU 与原检测分数融合。四组消融均保持 `xywh_pakf: false`、`cmc_method: null`、`lifecycle_side: false` 和 `output_bound: false`。
+**ByteTrack 默认基线**通过 `create_tracker("bytetrack", per_class=False)` 加载 S+A（关闭 NSA，A 不设 IoU 硬门控）。在 `boxmot/configs/trackers/bytetrack.yaml` 中分别修改 `motion_s.default` 与 `association_a.default`。关闭 S 使用八维 XYAH；关闭 A 使用 IoU 与原检测分数融合。四组消融均保持 `xywh_pakf: false`、`cmc_method: null`、`lifecycle_side: false` 和 `output_bound: false`。
 
 `evolve_param_dict` 替换整个 YAML 参数集合。直接构造 `ByteTrack()` 或旧配置未指定 `association_a` 时保留旧关联逻辑，阈值也可能与 YAML 不同。旧 Pixel、H1、MDRM、Half 和 L3 的迁移方法见 [ByteTrack 配置与四组消融](docs/trackers/bytetrack.md)。
 

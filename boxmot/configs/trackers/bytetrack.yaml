@@ -30,13 +30,8 @@ cmc_method:
 
 association_a:
   type: choice
-  default: true  # O8 联合关联，关闭后使用 IoU
+  default: true  # 无 IoU 硬门控的联合关联，关闭后使用 IoU
   options: [false, true]
-
-pakf_s1:
-  type: choice
-  default: true
-  options: [true, false]
 
 motion_s:
   type: choice

@@ -1,21 +1,21 @@
 # ByteTrack
 
-通过 `create_tracker("bytetrack", per_class=False)` 加载默认 S+A（O8）。两个布尔开关互相独立。正式配置将 O8 的空间评分与在线接纳合为同一关联模块 A。
+通过 `create_tracker("bytetrack", per_class=False)` 加载默认 S+A（关闭 NSA，A 不设 IoU 硬门控）。两个布尔开关互相独立。A 将空间评分与在线接纳合为同一关联规则。
 
 ## 四组消融
 
-保持 `boxmot/configs/trackers/bytetrack.yaml` 其余值不变。B 是当前实现的全关对照，保留检测置信度参与滤波更新。A 和 SA 对应历史实验 PM 和 SPM（O8）。
+保持 `boxmot/configs/trackers/bytetrack.yaml` 其余值不变。四组均沿用原版 ByteTrack 的基础观测噪声，普通匹配、重激活及尺寸更新均不按检测置信度缩放。检测分数仍用于分池、关联和历史统计。单模块结果待验证。
 
 |组合|motion_s|association_a|MOTP ↑|MOTA ↑|IDSW ↓|IDF1 ↑|HOTA ↑|FP ↓|FN ↓|
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-|B|false|false|74.6949|43.0771|2007|60.3694|48.0042|58581|70066|
-|S|true|false|74.7404|43.2901|1753|61.1526|48.5086|58935|69477|
-|A|false|true|74.9534|46.2379|1608|61.7035|48.8281|46229|75562|
-|SA|true|true|75.0255|46.3129|1482|62.1936|49.1505|46529|75216|
+|B|false|false|73.822|41.420|2284|58.263|46.237|59659|72514|
+|S|true|false|—|—|—|—|—|—|—|
+|A|false|true|—|—|—|—|—|—|—|
+|SA|true|true|74.197|44.753|1572|60.925|47.644|48623|76613|
 
 VisDrone-MOT test-dev，PSBCG 检测缓存，17 条序列共 6635 帧，30 FPS，`per_class=False`。TrackEval 使用 pedestrian、car、van、truck、bus 五类的 `cls_comb_det_av`。检测分界 0.1/0.6，高分代价门限 0.9，缓冲 30 帧。关闭 CMC、XYWH PAKF、Bound、Side。test-dev 参与选型，跨数据集泛化尚未验证。
 
-S、A 单用相对 B，SA 相对两种单用，五项主指标均改善。SA 相对 A 的 MOTA 和 IDF1 分别提高 0.075 和 0.490 个百分点，IDSW 减少 126 次。SA 相对 B 减少 12052 个 FP，增加 5150 个 FN。内部空间项和接纳项存在依赖，四组结果只支持联合模块的贡献。
+表中使用无 NSA 的基线与无门控 SA 实验结果。SA 相对 B 减少 712 次身份切换和 11036 个 FP，增加 4099 个 FN。历史 O8 采用置信度更新和 IoU 下限，其单模块结果不适用于此表。
 
 在 Python 中可从完整 YAML 参数生成四组配置。`evolve_param_dict` 会替换整个参数集合。
 
@@ -33,9 +33,15 @@ def make_tracker(s: bool, a: bool):
 
 ## 短时运动记忆与尺寸观测 S
 
-`motion_s` 启用时要求 `xywh_pakf=False` 且 `cmc_method=None`。关闭时，四组实验使用原生八维 XYAH。
+`motion_s` 启用时要求 `xywh_pakf=False`，支持 `cmc_method=None` 或 `"sof"`。关闭时，四组实验使用原生八维 XYAH。
 
 S 在 XYAH 状态后增加两维短时位移，预测时每帧保留一半，并与中心位置共享过程扰动。首轮已确认活跃轨迹匹配时，计算其他高分框在四条边上的覆盖并集。覆盖比对侧更高且向内收缩的边为宽高比和高度增加联合观测噪声。低分、重激活和未确认更新仍用原观测规则。启用 S 不会自动打开 Pixel 或 MDRM。
+
+## 可选的 SOF 相机运动补偿
+
+在 YAML 中将 `cmc_method.default` 设为 `sof`，保持 `motion_s`、`association_a` 为 `true`。逐帧传入原图，避免使用空白占位图。默认关闭 SOF，上面四组消融均未开启。
+
+SOF 根据稀疏光流估计相邻帧的相似变换。滤波预测后、首次关联前，对活跃、丢失和未确认轨迹统一补偿。平移只作用于中心，线性部分作用于中心、速度和 S 的短时位移，并同步变换完整协方差。沿用八维实现的框尺寸处理，宽高比和高度不随相机缩放更新。
 
 ## 联合数据关联 A
 
@@ -48,13 +54,13 @@ r = (n h + l) / (n + 1)
 G = log K + 4 log(r/c) + 2 log(d/c) − log g − (1 + 0.75 m) log τ
 ```
 
-n 为当前连续段的匹配次数，h 为其检测平均分，l 为末次分数。建轨时 n=0，r=l。重激活时重新累计。g 为距末次观测的帧数，d 为当前检测分数，c 为 `track_thresh`。三个阶段的 τ 分别取 `1 - match_thresh`、0.5 和 0.3。仅允许 IoU 大于 0.01 的候选，代价为 1−G，上限为 1。可靠度项只依赖轨迹或检测自身，固定端点集合下不改变空间配对的相对得分。系数是固定设计参数，运行时不加载标注或回归模型。
+n 为当前连续段的匹配次数，h 为其检测平均分，l 为末次分数。建轨时 n=0，r=l。重激活时重新累计。g 为距末次观测的帧数，d 为当前检测分数，c 为 `track_thresh`。三个阶段的 τ 分别取 `1 - match_thresh`、0.5 和 0.3。三个阶段均直接使用代价 1−G，上限为 1。即使预测框与检测框没有重叠，也可按收益参与分配。可靠度项只依赖轨迹或检测自身，固定端点集合下不改变空间配对的相对得分。系数是固定设计参数，运行时不加载标注或回归模型。
 
 `association_a=False` 回到 IoU 关联，高分和未确认阶段融合检测分数，低分完整更新。显式设置 A 为任一布尔值时，旧 Pixel、H1、MDRM、Half 均关闭。A 开启时不支持 XYWH PAKF 和 Lifecycle Side。
 
 ## 旧配置兼容
 
-直接调用 `ByteTrack()` 保留原构造默认值，使用独立阈值。旧配置省略 `association_a` 或设置为 `null` 时才使用下列历史选项。复现旧 SMP 时保持原 YAML 阈值与 S，移除 `association_a`，显式启用 `pixel_geometry`、`pixel_high`、`pixel_low`、`pixel_unconfirmed`、`pixel_h1`、`mdrm_enabled`、`mdrm_history` 和 `low_half_update`。在该配置上关闭 S 可恢复 A23-H1。
+未指定 `association_a` 的旧配置仍按置信度调整观测噪声。直接调用 `ByteTrack()` 保留原构造默认值，使用独立阈值。旧配置省略 `association_a` 或设置为 `null` 时才使用下列历史选项。复现旧 SMP 时保持原 YAML 阈值与 S，移除 `association_a`，显式启用 `pixel_geometry`、`pixel_high`、`pixel_low`、`pixel_unconfirmed`、`pixel_h1`、`mdrm_enabled`、`mdrm_history` 和 `low_half_update`。在该配置上关闭 S 可恢复 A23-H1。
 
 旧 SMP 的高分、低分 MDRM 和未确认匹配均使用 Pixel，重复轨迹清理保留原始 IoU。输入为原图像素坐标。Pixel 保留 IoU 和纵向区间 IoU 的乘积，并乘以形状因子 `exp(-d)`。设宽高比为 `r=w/h`，`D=|r₁−r₂|`，`L=|f(r₁)−f(r₂)|`，其中 `f(r)=min(r,1)+ln(max(r,1))`。按宽高各一像素的扰动假设，取 `U²=Σ(1+rᵢ²)/max(hᵢ,1)²`，形状距离为 `d=D−(D−L)·U²/(U²+D²)`。同样的宽高比变化对小框的惩罚更轻。
 
@@ -66,7 +72,7 @@ n 为当前连续段的匹配次数，h 为其检测平均分，l 为末次分�
 
 ### S1 与 Bound
 
-直接构造 `ByteTrack()` 使用 XYWH PAKF S1，低分 Pixel 默认关闭。YAML 中 `xywh_pakf: false` 时 S1 不生效。从旧 SMP 关闭 `motion_s` 和 `pixel_h1` 并将 `cmc_method` 设为 `sof` 即为 P0。
+直接构造 `ByteTrack()` 使用 XYWH PAKF S1，低分 Pixel 默认关闭。正式 YAML 不再列出 `pakf_s1`，默认使用 XYAH，S1 不生效。复现历史 XYWH PAKF 时仍可显式传入 `pakf_s1=False` 关闭 S1。从旧 SMP 关闭 `motion_s` 和 `pixel_h1` 并将 `cmc_method` 设为 `sof` 即为 P0。
 
 `pixel_high`、`pixel_low`、`pixel_unconfirmed` 分别控制三个阶段，旧 SMP 已显式指定，单改 `pixel_geometry` 不会覆盖它们。`mdrm_enabled` 控制低分融合，`mdrm_motion_xyah` 可指定独立 XYAH 运动参考，默认关闭。关闭 E3b 与 Half 后仍保留 MDRM 和 Pixel。复现原始 ByteTrack 或历史 SA-SIoU 组合需要使用对应版本的实现。
 

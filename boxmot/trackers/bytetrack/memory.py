@@ -1,4 +1,4 @@
-"""短时位移与持续速度联合估计，用于无相机补偿的 XYAH 跟踪。"""
+"""短时位移与持续速度联合估计，用于 XYAH 跟踪。"""
 import numpy as np
 
 from boxmot.motion.kalman_filters.aabb.xyah_kf import KalmanFilterXYAH

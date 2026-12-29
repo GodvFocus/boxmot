@@ -30,14 +30,13 @@ def _bound_boxes(boxes: np.ndarray, width: int, height: int) -> np.ndarray:
 
 
 class STrack(BaseTrack):
-    shared_kalman = PAKalmanFilterXYWH()
-
     def __init__(
         self,
         det,
         max_obs,
         use_xywh: bool = True,
         mdrm_motion_xyah: bool = False,
+        scale_measurement_noise: bool = True,
     ):
         # wait activate
         self.xywh = xyxy2xywh(det[0:4])  # (x1, y1, x2, y2) --> (xc, yc, w, h)
@@ -45,6 +44,7 @@ class STrack(BaseTrack):
         self.xyah = tlwh2xyah(self.tlwh)  # (t, l, w, h) --> (xc, yc, a, h)
         self.use_xywh = bool(use_xywh)
         self.mdrm_motion_xyah = bool(mdrm_motion_xyah)
+        self.scale_measurement_noise = scale_measurement_noise
         self.conf = det[4]
         self.cls = det[5]
         self.det_ind = det[6]
@@ -116,7 +116,7 @@ class STrack(BaseTrack):
 
     @staticmethod
     def multi_gmc(stracks: list["STrack"], warp: np.ndarray) -> None:
-        """变换中心与中心速度，并同步传播协方差。"""
+        """中心随相机平移，速度和 S 的短时位移只应用线性部分。"""
         if not stracks:
             return
 
@@ -126,14 +126,21 @@ class STrack(BaseTrack):
         state_transform[:2, :2] = rotation
         state_transform[4:6, 4:6] = rotation
 
+        # 独立的 MDRM 参考始终是八维，主状态可额外包含两维位移。
+        transform = state_transform
+        if stracks[0].mean.size == 10:
+            transform = np.eye(10, dtype=np.float64)
+            transform[:8, :8] = state_transform
+            transform[8:, 8:] = rotation
+
         for track in stracks:
             mean = track.mean.copy()
             mean[:2] = rotation @ mean[:2] + translation
             mean[4:6] = rotation @ mean[4:6]
+            if mean.size == 10:
+                mean[8:] = rotation @ mean[8:]
             track.mean = mean
-            track.covariance = (
-                state_transform @ track.covariance @ state_transform.T
-            )
+            track.covariance = transform @ track.covariance @ transform.T
             if track.mdrm_motion_xyah and track.mdrm_gating_mean is not None:
                 gating_mean = track.mdrm_gating_mean.copy()
                 gating_mean[:2] = rotation @ gating_mean[:2] + translation
@@ -178,8 +185,9 @@ class STrack(BaseTrack):
         self.match_count = 0
         self._record_match(new_track)
         measurement = new_track.xywh if self.use_xywh else new_track.xyah
+        confidence = new_track.conf if self.scale_measurement_noise else 0.0
         self.mean, self.covariance = self.kalman_filter.update(
-            self.mean, self.covariance, measurement, new_track.conf
+            self.mean, self.covariance, measurement, confidence
         )
         if self.mdrm_motion_xyah:
             self.mdrm_gating_mean, self.mdrm_gating_covariance = (
@@ -208,13 +216,14 @@ class STrack(BaseTrack):
 
         self._record_match(new_track)
         measurement = new_track.xywh if self.use_xywh else new_track.xyah
+        confidence = new_track.conf if self.scale_measurement_noise else 0.0
         if extra_size_noise is None:
             mean, covariance = self.kalman_filter.update(
-                self.mean, self.covariance, measurement, new_track.conf
+                self.mean, self.covariance, measurement, confidence
             )
         else:
             mean, covariance = self.kalman_filter.update_size(
-                self.mean, self.covariance, measurement, new_track.conf, extra_size_noise
+                self.mean, self.covariance, measurement, confidence, extra_size_noise
             )
         if half_update:
             # 对 K/2 展开 Joseph 公式，需补回先验与后验协方差之差的四分之一。
@@ -282,7 +291,7 @@ class ByteTrack(BaseTracker):
     - lifecycle_side (bool): 按最近共现的相对位置复核高分轮 Lost 重激活，默认关闭。
     - association_a (bool): 开启联合关联 A，关闭使用 IoU，未指定时兼容旧配置。
     - motion_s (bool): 启用十维短时运动记忆及边缘尺寸观测。
-    - pakf_s1 (bool): 分开调节中心和宽高测量噪声，默认开启。
+    - pakf_s1 (bool): 仅历史 XYWH PAKF 使用，分开调节中心和宽高测量噪声，默认开启。
     - xywh_pakf (bool): 使用 XYWH + PAKF 状态；关闭时恢复原生 XYAH KF。
     - pixel_geometry (bool): 三轮关联使用 Pixel 几何；关闭时使用原始 IoU。
     - pixel_high (Optional[bool]): 高分关联是否使用 Pixel；None 时回退到 pixel_geometry。
@@ -300,7 +309,7 @@ class ByteTrack(BaseTracker):
     - removed_stracks (list[STrack]): List of removed tracks.
     - buffer_size (int): Size of the track buffer based on frame rate.
     - max_time_lost (int): Maximum time a track can be lost.
-    - kalman_filter (PAKalmanFilterXYWH): Kalman filter for motion prediction.
+    - kalman_filter: 按配置选择的 XYAH、短时记忆或历史 XYWH PAKF 滤波器。
     """
 
     def __init__(
@@ -383,11 +392,13 @@ class ByteTrack(BaseTracker):
         self.match_thresh = match_thresh
         self.det_thresh = track_thresh  # Same as track_thresh
 
+        # 正式 S/A 四组沿用原版固定观测噪声，旧配置保留置信度更新。
+        self.scale_measurement_noise = association_a is None or self.xywh_pakf
         self.association_a = bool(association_a)
         self.motion_s = motion_s
         if motion_s:
-            if self.xywh_pakf or cmc_method:
-                raise ValueError("motion_s 需要 xywh_pakf=False 且 cmc_method=None")
+            if self.xywh_pakf or (cmc_method is not None and cmc_method.strip().lower() != "sof"):
+                raise ValueError("motion_s 需要 xywh_pakf=False，cmc_method 仅支持 None 或 sof")
             self.kalman_filter = MemoryFilter()
         elif self.xywh_pakf:
             self.kalman_filter = PAKalmanFilterXYWH(split_scale=pakf_s1)
@@ -517,6 +528,7 @@ class ByteTrack(BaseTracker):
                     max_obs=self.max_obs,
                     use_xywh=self.xywh_pakf,
                     mdrm_motion_xyah=self.mdrm_motion_xyah,
+                    scale_measurement_noise=self.scale_measurement_noise,
                 )
                 for det in dets
             ]
@@ -578,6 +590,7 @@ class ByteTrack(BaseTracker):
                     max_obs=self.max_obs,
                     use_xywh=self.xywh_pakf,
                     mdrm_motion_xyah=self.mdrm_motion_xyah,
+                    scale_measurement_noise=self.scale_measurement_noise,
                 )
                 for det_second in dets_second
             ]

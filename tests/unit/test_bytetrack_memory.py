@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from boxmot.motion.kalman_filters.aabb.xyah_kf import KalmanFilterXYAH
-from boxmot.trackers.bytetrack.bytetrack import ByteTrack
+from boxmot.trackers.bytetrack.bytetrack import ByteTrack, STrack
 from boxmot.trackers.bytetrack.memory import MemoryFilter, size_noise
 from boxmot.trackers.tracker_zoo import create_tracker
 
@@ -65,4 +65,33 @@ def test_s_config():
     with pytest.raises(ValueError, match="motion_s"):
         ByteTrack(motion_s=True, xywh_pakf=True)
     with pytest.raises(ValueError, match="motion_s"):
-        ByteTrack(motion_s=True, xywh_pakf=False, cmc_method="sof")
+        ByteTrack(motion_s=True, xywh_pakf=False, cmc_method="ecc")
+
+
+def test_sof_transforms_memory_and_cross_covariance():
+    tracker = ByteTrack(motion_s=True, association_a=True, cmc_method="sof")
+    assert tracker.cmc is not None
+    track = STrack(np.array([0., 0., 10., 20., .8, 0, 0]), max_obs=50, use_xywh=False)
+    track.activate(tracker.kalman_filter, 1)
+    track.mean = np.arange(1., 11.)
+    base = np.random.default_rng(8).normal(size=(10, 10))
+    track.covariance = covariance = base @ base.T
+    warp = np.array([[0., -2., 5.], [2., 0., 7.]])
+    STrack.multi_gmc([track], warp)
+    np.testing.assert_allclose(track.mean, [1, 9, 3, 4, -12, 10, 7, 8, -20, 18])
+    # 旋转 90 度后两轴交换，缩放影响所有与位移相关的协方差。
+    order = [1, 0, 2, 3, 5, 4, 6, 7, 9, 8]
+    scale = [-2, 2, 1, 1, -2, 2, 1, 1, -2, 2]
+    expected = covariance[np.ix_(order, order)] * np.outer(scale, scale)
+    np.testing.assert_allclose(track.covariance, expected)
+
+
+def test_sof_with_sa_keeps_id_after_camera_translation(monkeypatch):
+    tracker = ByteTrack(motion_s=True, association_a=True, cmc_method="sof")
+    image = np.zeros((100, 100, 3), dtype=np.uint8)
+    first = tracker.update(np.array([[10., 10., 20., 30., .9, 0]]), image)
+    monkeypatch.setattr(tracker.cmc, "apply", lambda *_: np.array([[1., 0., 40.], [0., 1., 0.]]))
+    second = tracker.update(np.array([[50., 10., 60., 30., .9, 0]]), image)
+    assert len(first) == len(second) == 1
+    assert first[0, 4] == second[0, 4]
+    np.testing.assert_allclose(tracker.active_tracks[0].mean[8:], 0., atol=1e-8)
