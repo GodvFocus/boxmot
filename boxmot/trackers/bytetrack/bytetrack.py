@@ -275,7 +275,7 @@ class ByteTrack(BaseTracker):
     Initialize the ByteTrack tracker with various parameters.
 
     Parameters:
-    - det_thresh (float): Detection threshold for considering detections.
+    - det_thresh：显式 S/A 配置按 track_thresh + 0.1 建轨，历史配置沿用 track_thresh。
     - max_age (int): Maximum age (in frames) of a track before it is considered lost.
     - max_obs (int): Maximum number of historical observations stored for each track. Always greater than max_age by minimum 5.
     - min_hits (int): Minimum number of detection hits before a track is considered confirmed.
@@ -358,7 +358,8 @@ class ByteTrack(BaseTracker):
                 raise ValueError("association_a 需要 XYAH 观测且关闭 lifecycle_side")
             if not (0 < track_thresh <= 1 and 0 <= match_thresh < 1):
                 raise ValueError("association_a 需要 0 < track_thresh <= 1 且 0 <= match_thresh < 1")
-        # Capture all init params for logging
+        # 在基类记录参数前派生建轨门限，避免日志与实际行为不一致。
+        kwargs["det_thresh"] = track_thresh if association_a is None else track_thresh + 0.1
         init_args = {k: v for k, v in locals().items() if k not in ('self', 'kwargs')}
         super().__init__(**init_args, _tracker_name='ByteTrack', **kwargs)
         
@@ -397,7 +398,6 @@ class ByteTrack(BaseTracker):
         self._side = LifecycleSide() if lifecycle_side else None
         self.track_thresh = track_thresh
         self.match_thresh = match_thresh
-        self.det_thresh = track_thresh  # Same as track_thresh
 
         # 正式 S/A 四组沿用原版固定观测噪声，旧配置保留置信度更新。
         self.scale_measurement_noise = association_a is None or self.xywh_pakf
@@ -512,7 +512,7 @@ class ByteTrack(BaseTracker):
             if self.cmc is not None and img is not None
             else None
         )
-        activated_starcks = []
+        activated_stracks = []
         refind_stracks = []
         lost_stracks = []
         removed_stracks = []
@@ -582,7 +582,7 @@ class ByteTrack(BaseTracker):
                     track.update(det, self.frame_count, extra_size_noise=extra)
                 else:
                     track.update(det, self.frame_count)
-                activated_starcks.append(track)
+                activated_stracks.append(track)
             else:
                 track.re_activate(det, self.frame_count, new_id=False)
                 refind_stracks.append(track)
@@ -625,7 +625,7 @@ class ByteTrack(BaseTracker):
                         else False
                     ),
                 )
-                activated_starcks.append(track)
+                activated_stracks.append(track)
             else:
                 track.re_activate(det, self.frame_count, new_id=False)
                 refind_stracks.append(track)
@@ -643,19 +643,20 @@ class ByteTrack(BaseTracker):
         )
         for itracked, idet in matches:
             unconfirmed[itracked].update(detections[idet], self.frame_count)
-            activated_starcks.append(unconfirmed[itracked])
+            activated_stracks.append(unconfirmed[itracked])
         for it in u_unconfirmed:
             track = unconfirmed[it]
             track.mark_removed()
             removed_stracks.append(track)
 
-        """ Step 4: Init new stracks"""
-        candidates = [detections[i] for i in u_detection]
-        for track in candidates:
-            if track.conf < self.det_thresh:
+        # 输入分数经过 float32 转换，门限使用相同精度，避免误拒边界值。
+        new_track_thresh = np.float32(self.det_thresh)
+        for i in u_detection:
+            track = detections[i]
+            if track.conf < new_track_thresh:
                 continue
             track.activate(self.kalman_filter, self.frame_count, association_a=self.association_a)
-            activated_starcks.append(track)
+            activated_stracks.append(track)
         """ Step 5: Update state"""
         for track in self.lost_stracks:
             if self.frame_count - track.end_frame > self.max_time_lost:
@@ -665,7 +666,7 @@ class ByteTrack(BaseTracker):
         self.active_tracks = [
             t for t in self.active_tracks if t.state == TrackState.Tracked
         ]
-        self.active_tracks = joint_stracks(self.active_tracks, activated_starcks)
+        self.active_tracks = joint_stracks(self.active_tracks, activated_stracks)
         self.active_tracks = joint_stracks(self.active_tracks, refind_stracks)
         self.lost_stracks = sub_stracks(self.lost_stracks, self.active_tracks)
         self.lost_stracks.extend(lost_stracks)

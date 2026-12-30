@@ -27,13 +27,24 @@ def test_sa_switches(motion, association):
     assert not any((tracker.pixel_h1, tracker.pixel_high, tracker.pixel_low,
                     tracker.pixel_unconfirmed, tracker.mdrm_enabled, tracker.low_half_update))
     image = np.zeros((64, 64, 3), dtype=np.uint8)
-    for score in (.9, .85, .5, .9):
+    assert tracker.track_thresh == 0.6
+    assert tracker.det_thresh == pytest.approx(0.7)
+    for score in (.7, .65, .5, .9):
         result = tracker.update(np.array([[10., 10., 30., 40., score, 0.]]), image)
         assert len(result) == 1
     assert tracker.uav_stats["low_matches"] == 1
     track = tracker.active_tracks[0]
     assert not track.scale_measurement_noise
-    assert track.mean_match_conf == pytest.approx((.85 + .5 + .9) / 3)
+    assert track.mean_match_conf == pytest.approx((.65 + .5 + .9) / 3)
+
+
+@pytest.mark.parametrize("association", [False, True])
+def test_new_track_requires_extra_confidence(association):
+    tracker = ByteTrack(association_a=association, track_thresh=0.6)
+    image = np.zeros((64, 64, 3), dtype=np.uint8)
+    tracker.update(np.array([[10., 10., 30., 40., .65, 0.]]), image)
+    assert not tracker.active_tracks
+    assert ByteTrack(association_a=association, track_thresh=.5).det_thresh == pytest.approx(.6)
 
 
 @pytest.mark.parametrize("floor", [.1, .5, .3])
