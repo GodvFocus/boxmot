@@ -6,12 +6,12 @@
 
 保持 `boxmot/configs/trackers/bytetrack.yaml` 其余值不变。四组均沿用原版 ByteTrack 的基础观测噪声，普通匹配、重激活及尺寸更新均不按检测置信度缩放。检测分数仍用于分池、关联和历史统计。A 单用结果待验证。
 
-|组合|motion_s|association_a|MOTP ↑|MOTA ↑|IDSW ↓|IDF1 ↑|HOTA ↑|FP ↓|FN ↓|
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-|B|false|false|73.822|41.420|2284|58.263|46.237|59659|72514|
-|S|true|false|73.960|41.906|2049|59.443|46.922|59608|71686|
-|A|false|true|—|—|—|—|—|—|—|
-|SA|true|true|74.223|45.410|1513|61.333|47.989|47547|76240|
+|组合|motion_s|association_a|MOTP ↑|MOTA ↑|IDSW ↓|IDF1 ↑|HOTA ↑|AssA ↑|FP ↓|FN ↓|
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+|B|false|false|73.822|41.420|2284|58.263|46.237|51.453|59659|72514|
+|S|true|false|73.960|41.906|2049|59.443|46.922|52.652|59608|71686|
+|A|false|true|—|—|—|—|—|—|—|—|
+|SA|true|true|74.223|45.410|1513|61.333|47.989|54.315|47547|76240|
 
 VisDrone-MOT test-dev，PSBCG 检测缓存，17 条序列共 6635 帧，30 FPS，`per_class=False`。TrackEval 使用 pedestrian、car、van、truck、bus 五类的 `cls_comb_det_av`。检测分界 0.1/0.6，高分代价门限 0.9，缓冲 30 帧。关闭 CMC、XYWH PAKF、Bound、Side。test-dev 参与选型，跨数据集泛化尚未验证。
 
