@@ -1,11 +1,14 @@
 """S 的状态传播、边缘观测和关联开关。"""
+import cv2
 import numpy as np
 import pytest
+import yaml
 
+from boxmot.motion.cmc.sof import SOF
 from boxmot.motion.kalman_filters.aabb.xyah_kf import KalmanFilterXYAH
 from boxmot.trackers.bytetrack.bytetrack import ByteTrack, STrack
 from boxmot.trackers.bytetrack.memory import MemoryFilter, size_noise
-from boxmot.trackers.tracker_zoo import create_tracker
+from boxmot.trackers.tracker_zoo import create_tracker, get_tracker_config
 
 
 def test_first_prediction_and_short_memory():
@@ -43,35 +46,50 @@ def test_edge_union_and_size_only():
     assert np.linalg.eigvalsh(c).min() > 0
 
 
-@pytest.mark.parametrize("pixel,mdrm", [(False, False), (False, True), (True, False), (True, True)])
-def test_s_combinations(pixel, mdrm):
-    tracker = ByteTrack(motion_s=True, xywh_pakf=False, pixel_geometry=pixel,
-                        pixel_high=pixel, pixel_low=pixel, pixel_h1=pixel,
-                        pixel_unconfirmed=pixel, mdrm_enabled=mdrm, track_thresh=.6)
-    image = np.zeros((100, 100, 3), dtype=np.uint8)
-    for score in (.9, .8, .4):
-        result = tracker.update(np.array([[10., 10., 30., 50., score, 0.]]), image)
-        assert len(result) == 1
-    assert tracker.active_tracks[0].mean.shape == (10,)
-    assert tracker.uav_stats["low_matches"] == 1
+def test_constructor_and_yaml_share_sa07_sof_defaults():
+    config = yaml.safe_load(get_tracker_config("bytetrack").read_text(encoding="utf8"))
+    defaults = {key: spec["default"] for key, spec in config.items()}
+    assert defaults == {
+        "track_thresh": 0.6, "match_thresh": 0.9, "min_conf": 0.1,
+        "track_buffer": 30, "frame_rate": 30, "cmc_method": "sof",
+        "motion_s": True, "association_a": True,
+    }
+    for tracker in (ByteTrack(), create_tracker("bytetrack", per_class=False)):
+        assert {key: getattr(tracker, key) for key in defaults} == defaults
+        assert isinstance(tracker.kalman_filter, MemoryFilter)
+        assert isinstance(tracker.cmc, SOF)
+        assert tracker.det_thresh == pytest.approx(0.7)
+        assert tracker.max_time_lost == 30
 
 
-def test_s_config():
-    tracker = create_tracker("bytetrack", per_class=False)
-    assert tracker.motion_s and isinstance(tracker.kalman_filter, MemoryFilter)
-    assert tracker.association_a and not tracker.mdrm_enabled and tracker.low_update_mode == "never"
-    assert not (tracker.pixel_high or tracker.pixel_low or tracker.pixel_unconfirmed)
-    assert not tracker.pixel_h1 and not tracker.xywh_pakf and tracker.cmc is None
+def test_explicit_switches():
+    tracker = ByteTrack(cmc_method=None)
+    assert tracker.cmc is None and tracker.motion_s and tracker.association_a
+    with pytest.raises(ValueError, match="association_a"):
+        ByteTrack(association_a=None)
+    with pytest.raises(TypeError, match="xywh_pakf"):
+        ByteTrack(xywh_pakf=True)
     with pytest.raises(ValueError, match="motion_s"):
-        ByteTrack(motion_s=True, xywh_pakf=True)
-    with pytest.raises(ValueError, match="motion_s"):
-        ByteTrack(motion_s=True, xywh_pakf=False, cmc_method="ecc")
+        ByteTrack(cmc_method="ecc")
+
+
+def test_default_sof_tracks_translated_frames():
+    # 让位移超过框宽，验证默认入口确实从图像估计补偿。
+    texture = np.random.default_rng(84).integers(0, 256, (162, 288, 3), dtype=np.uint8)
+    image = cv2.resize(texture, (1920, 1080))
+    shifted = np.roll(image, 40, axis=1)
+    tracker = ByteTrack()
+    first = tracker.update(np.array([[900., 500., 920., 540., .9, 0.]]), image)
+    second = tracker.update(np.array([[940., 500., 960., 540., .9, 0.]]), shifted)
+    assert len(first) == len(second) == 1
+    assert first[0, 4] == second[0, 4]
+    np.testing.assert_allclose(second[0, :4], [940, 500, 960, 540], atol=1)
 
 
 def test_sof_transforms_memory_and_cross_covariance():
     tracker = ByteTrack(motion_s=True, association_a=True, cmc_method="sof")
     assert tracker.cmc is not None
-    track = STrack(np.array([0., 0., 10., 20., .8, 0, 0]), max_obs=50, use_xywh=False)
+    track = STrack(np.array([0., 0., 10., 20., .8, 0, 0]), max_obs=50)
     track.activate(tracker.kalman_filter, 1)
     track.mean = np.arange(1., 11.)
     base = np.random.default_rng(8).normal(size=(10, 10))
@@ -86,12 +104,16 @@ def test_sof_transforms_memory_and_cross_covariance():
     np.testing.assert_allclose(track.covariance, expected)
 
 
-def test_sof_with_sa_keeps_id_after_camera_translation(monkeypatch):
-    tracker = ByteTrack(motion_s=True, association_a=True, cmc_method="sof")
+@pytest.mark.parametrize("motion", [False, True])
+@pytest.mark.parametrize("association", [False, True])
+def test_sof_keeps_id_after_camera_translation(monkeypatch, motion, association):
+    tracker = ByteTrack(motion_s=motion, association_a=association)
     image = np.zeros((100, 100, 3), dtype=np.uint8)
     first = tracker.update(np.array([[10., 10., 20., 30., .9, 0]]), image)
     monkeypatch.setattr(tracker.cmc, "apply", lambda *_: np.array([[1., 0., 40.], [0., 1., 0.]]))
     second = tracker.update(np.array([[50., 10., 60., 30., .9, 0]]), image)
     assert len(first) == len(second) == 1
     assert first[0, 4] == second[0, 4]
-    np.testing.assert_allclose(tracker.active_tracks[0].mean[8:], 0., atol=1e-8)
+    mean = tracker.active_tracks[0].mean
+    assert mean.size == (10 if motion else 8)
+    np.testing.assert_allclose(mean[4:], 0., atol=1e-8)

@@ -1,4 +1,4 @@
-"""验证正式配置的四组切换及 无门控关联收益。"""
+"""验证正式配置的四组切换及无门控关联收益。"""
 
 from types import SimpleNamespace
 
@@ -18,14 +18,12 @@ from boxmot.trackers.tracker_zoo import create_tracker, get_tracker_config
 def test_sa_switches(motion, association):
     config = yaml.safe_load(get_tracker_config("bytetrack").read_text(encoding="utf8"))
     params = {k: v["default"] for k, v in config.items()}
-    assert "pakf_s1" not in params
     assert params["motion_s"] and params["association_a"]
-    params.update(motion_s=motion, association_a=association)
+    params.update(motion_s=motion, association_a=association, cmc_method=None)
     tracker = create_tracker("bytetrack", per_class=False, evolve_param_dict=params)
+    assert tracker.cmc is None
     assert type(tracker.kalman_filter) is (MemoryFilter if motion else KalmanFilterXYAH)
     assert tracker.association_a is association
-    assert not any((tracker.pixel_h1, tracker.pixel_high, tracker.pixel_low,
-                    tracker.pixel_unconfirmed, tracker.mdrm_enabled, tracker.low_half_update))
     image = np.zeros((64, 64, 3), dtype=np.uint8)
     assert tracker.track_thresh == 0.6
     assert tracker.det_thresh == pytest.approx(0.7)
@@ -34,7 +32,6 @@ def test_sa_switches(motion, association):
         assert len(result) == 1
     assert tracker.uav_stats["low_matches"] == 1
     track = tracker.active_tracks[0]
-    assert not track.scale_measurement_noise
     assert track.mean_match_conf == pytest.approx((.65 + .5 + .9) / 3)
 
 
@@ -104,7 +101,7 @@ def test_class_vote_tie_and_new_identity():
         output = tracker.update(np.array([[10., 10., 30., 40., .8, label]]), image)
         assert output[0, 6] == 9
     track = tracker.active_tracks[0]
-    det = type(track)(np.array([10., 10., 30., 40., .7, 4., 0.]), 30, use_xywh=False)
+    det = type(track)(np.array([10., 10., 30., 40., .7, 4., 0.]), 30)
     track.re_activate(det, 3, new_id=True)
     assert track.class_votes == {4: .7}
 
@@ -132,7 +129,7 @@ def test_association_gain():
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"track_thresh": 0}, {"match_thresh": 1}, {"xywh_pakf": True}, {"lifecycle_side": True},
+    {"track_thresh": 0}, {"match_thresh": 1},
 ])
 def test_invalid_association_config(kwargs):
     with pytest.raises(ValueError, match="association_a"):
@@ -161,7 +158,7 @@ def test_clean_filter_keeps_scores_out_of_noise(mode):
         tracker = ByteTrack(association_a=True, motion_s=True)
         tracker.update(np.array([[10., 10., 30., 40., .8, 0.]]), image)
         track = tracker.active_tracks[0]
-        det = type(track)(np.array([12., 11., 31., 43., score, 0., 0.]), 30, use_xywh=False)
+        det = type(track)(np.array([12., 11., 31., 43., score, 0., 0.]), 30)
         if mode == "size":
             track.update(det, 2, extra_size_noise=np.eye(2))
         else:
@@ -170,3 +167,18 @@ def test_clean_filter_keeps_scores_out_of_noise(mode):
         tracks.append(track)
     np.testing.assert_array_equal(tracks[0].mean, tracks[1].mean)
     np.testing.assert_array_equal(tracks[0].covariance, tracks[1].covariance)
+
+
+@pytest.mark.parametrize("second_pass", [False, True])
+def test_duplicate_can_start_unconfirmed_track(second_pass):
+    tracker = ByteTrack()
+    image = np.zeros((60, 80, 3), dtype=np.uint8)
+    box = np.array([[0, 0, 20, 10, 0.95, 0]])
+    if second_pass:
+        tracker.update(np.empty((0, 6)), image)
+    tracker.update(box, image)
+    tracker.update(np.vstack([box, box]), image)
+    assert tracker.uav_stats['high_matches'] == (0 if second_pass else 1)
+    # 剩余高分检测会建轨，但不能立即作为已确认轨迹输出。
+    assert len(tracker.active_tracks) == 2
+    assert sum(t.is_activated for t in tracker.active_tracks) == 1

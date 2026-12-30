@@ -43,7 +43,7 @@ class MemoryFilter(KalmanFilterXYAH):
 
 
     def update_size(self, mean, covariance, measurement, confidence, extra):
-        """只修改本次观测，不改变 MDRM 的零分投影。"""
+        """只增加本次尺寸观测的不确定度，保持关联投影不变。"""
         z, s = self.project(mean, covariance, confidence)
         s[2:, 2:] += extra
         m, p = self._correct(mean, covariance, measurement, z, (s + s.T) * 0.5)

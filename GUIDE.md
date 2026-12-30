@@ -43,7 +43,7 @@ boxmot/
 
 | 跟踪器 | 类名 | 需要 ReID | 关键特点 |
 |--------|------|-----------|----------|
-| ByteTrack | `ByteTrack` | 否 | XYAH（可选 XYWH PAKF 和 SOF）、Pixel（SA-SIoU 改进版）、低分 MDRM（E3b + Half）、Bound |
+| ByteTrack | `ByteTrack` | 否 | XYAH + S + A + 原生 SOF |
 | OcSort | `OcSort` | 否 | 观测中心 SORT，速度方向一致性，KalmanFilterXYSR |
 | BotSort | `BotSort` | 是 | ECC 相机补偿，外观 + 空间接近度融合 |
 | StrongSort | `StrongSort` | 是 | EMA 特征更新，余弦度量，ECC 补偿 |
@@ -108,7 +108,7 @@ boxmot/
 | 方法 | 说明 |
 |------|------|
 | ECC | 增强相关系数 |
-| SOF | 简化光流 |
+| SOF | 稀疏光流 |
 | ORB | ORB 特征匹配 |
 | SIFT | SIFT 特征匹配 |
 
@@ -127,9 +127,11 @@ boxmot/
 | `boosttrack.yaml` | BoostTrack |
 | `imprassoc.yaml` | ImprAssoc |
 
-**ByteTrack 默认配置**通过 `create_tracker("bytetrack", per_class=False)` 加载 S+A（关闭 NSA，A 不设 IoU 硬门控）。同时关闭 `motion_s` 和 `association_a` 得到同源码基线 B07。四组配置均按 `track_thresh + 0.1` 建轨，默认高分关联门限为 0.6，建轨门限为 0.7。在 `boxmot/configs/trackers/bytetrack.yaml` 中分别修改 `motion_s.default` 与 `association_a.default`。关闭 S 使用八维 XYAH；关闭 A 使用 IoU 与原检测分数融合。四组消融均保持 `xywh_pakf: false`、`cmc_method: null`、`lifecycle_side: false` 和 `output_bound: false`。
+**ByteTrack 默认配置**通过 `create_tracker("bytetrack", per_class=False)` 加载 SA07 + 原生 SOF（关闭 NSA，A 不设 IoU 硬门控）。每帧调用 `tracker.update(dets, img)` 时传入对应原图。默认高分关联门限为 0.6，建轨门限为 0.7。
 
-`evolve_param_dict` 替换整个 YAML 参数集合。直接构造 `ByteTrack()` 或旧配置未指定 `association_a` 时保留旧关联逻辑，阈值也可能与 YAML 不同。旧 Pixel、H1、MDRM、Half 和 L3 的迁移方法见 [ByteTrack 配置与四组消融](docs/trackers/bytetrack.md)。
+复现无补偿消融时，在 `boxmot/configs/trackers/bytetrack.yaml` 中将 `cmc_method.default` 从 `sof` 改为 `null`，得到 SA07。再将 `motion_s.default` 与 `association_a.default` 同时设为 `false` 得到 B07。关闭 S 使用八维 XYAH，关闭 A 使用 IoU 与原检测分数融合。四组均按 `track_thresh + 0.1` 建轨。
+
+`evolve_param_dict` 替换整个 YAML 参数集合。直接构造 `ByteTrack()` 与正式 YAML 默认值一致。传入 `ByteTrack(cmc_method=None)` 可单独关闭 SOF。详见 [ByteTrack 配置与四组消融](docs/trackers/bytetrack.md)。
 
 **数据集配置**（`datasets/*.yaml`）— 定义数据集下载地址、路径、评估类别：
 

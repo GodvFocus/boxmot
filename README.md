@@ -216,7 +216,7 @@ boxmot track yolov8n osnet_x0_25_msmt17 boosttrack
 boxmot track yolov8n osnet_x0_25_msmt17 hybridsort
 ```
 
-ByteTrack 默认 YAML 启用 S+A（关闭 NSA，A 不设 IoU 硬门控）。同时关闭 `motion_s` 和 `association_a` 得到同源码基线 B07。四组配置均按 `track_thresh + 0.1` 建轨，默认高分关联门限为 0.6，建轨门限为 0.7。`motion_s` 控制十维运动记忆与尺寸观测，`association_a` 控制联合数据关联。A 在高分、低分、未确认三个阶段使用同一套空间、置信度和类别证据，按轨迹累计票数输出类别。两个开关可独立切换。使用 `create_tracker("bytetrack", per_class=False)` 加载默认配置。详见 [ByteTrack 配置与四组消融](docs/trackers/bytetrack.md)。
+直接构造 `ByteTrack()` 和默认 YAML 均启用 **SA07 + 原生 SOF**（关闭 NSA，A 不设 IoU 硬门控）。使用 `create_tracker("bytetrack", per_class=False)` 加载，逐帧传入原图供 SOF 估计相机运动。默认高分关联门限为 0.6，建轨门限为 0.7。`motion_s` 控制十维运动记忆与尺寸观测，`association_a` 控制联合数据关联。A 在高分、低分、未确认三个阶段使用同一套空间、置信度和类别证据，按轨迹累计票数输出类别。将 `cmc_method.default` 设为 `null` 可恢复 SA07，再关闭 S 和 A 得到 B07。详见 [ByteTrack 配置与四组消融](docs/trackers/bytetrack.md)。
 
 </details>
 
