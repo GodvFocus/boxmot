@@ -216,7 +216,7 @@ boxmot track yolov8n osnet_x0_25_msmt17 boosttrack
 boxmot track yolov8n osnet_x0_25_msmt17 hybridsort
 ```
 
-ByteTrack 默认 YAML 启用 S+A（关闭 NSA，A 不设 IoU 硬门控）。`motion_s` 控制十维运动记忆与尺寸观测，`association_a` 控制联合数据关联。两个开关可独立切换。使用 `create_tracker("bytetrack", per_class=False)` 加载默认配置。详见 [ByteTrack 配置与四组消融](docs/trackers/bytetrack.md)。
+ByteTrack 默认 YAML 启用 S+A（关闭 NSA，A 不设 IoU 硬门控）。`motion_s` 控制十维运动记忆与尺寸观测，`association_a` 控制联合数据关联。A 在高分、低分、未确认三个阶段使用同一套空间、置信度和类别证据，按轨迹累计票数输出类别。两个开关可独立切换。使用 `create_tracker("bytetrack", per_class=False)` 加载默认配置。详见 [ByteTrack 配置与四组消融](docs/trackers/bytetrack.md)。
 
 </details>
 

@@ -27,6 +27,21 @@ def _log_spatial(tracks: Sequence["STrack"], detections: Sequence["STrack"]) -> 
     return -np.log1p(center) - 0.5 * np.log1p(np.maximum(shape, 0.0))
 
 
+def _log_class_compatibility(tracks, detections, scores: np.ndarray) -> np.ndarray:
+    """先按候选类别计算历史占比，再展开到检测列，避免逐框重复查票。"""
+    labels, columns = np.unique([int(d.cls) for d in detections], return_inverse=True)
+    classes = labels.tolist()
+    shares = np.empty((len(tracks), len(classes)), dtype=np.float64)
+    for row, track in enumerate(tracks):
+        votes = track.class_votes
+        if not votes:
+            raise ValueError("联合关联需要建轨时初始化类别历史")
+        total = sum(votes.values())
+        shares[row] = [votes.get(label, 0.0) / total for label in classes]
+    # 检测分数越低，类别冲突对关联的约束越弱。
+    return np.log(np.maximum(1.0 - scores + scores * shares[:, columns], 1e-9))
+
+
 def association_cost(
     tracks: Sequence["STrack"],
     detections: Sequence["STrack"],
@@ -56,4 +71,4 @@ def association_cost(
     # 行、列项只改变端点接纳收益，固定端点时不重复调整配对排序。
     endpoints = track[:, None] + detection[None, :] - log_floor
     gain = _log_spatial(tracks, detections) + endpoints
-    return 1.0 - gain
+    return 1.0 - gain - _log_class_compatibility(tracks, detections, scores)

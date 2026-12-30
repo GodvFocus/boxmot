@@ -47,6 +47,7 @@ class STrack(BaseTrack):
         self.scale_measurement_noise = scale_measurement_noise
         self.conf = det[4]
         self.cls = det[5]
+        self.class_votes: Optional[dict[int, float]] = None
         self.det_ind = det[6]
         self.max_obs = max_obs
         self.kalman_filter = None
@@ -152,8 +153,9 @@ class STrack(BaseTrack):
                     @ state_transform.T
                 )
 
-    def activate(self, kalman_filter, frame_id):
-        """Start a new tracklet"""
+    def activate(self, kalman_filter, frame_id, *, association_a: bool = False):
+        """仅为启用 A 的新轨迹分配类别历史，候选检测不持有票数。"""
+        self.class_votes = {int(self.cls): float(self.conf)} if association_a else None
         self.kalman_filter = kalman_filter
         self.id = self.next_id()
         measurement = self.xywh if self.use_xywh else self.xyah
@@ -173,7 +175,10 @@ class STrack(BaseTrack):
         self.start_frame = frame_id
 
     def _record_match(self, new_track: "STrack") -> None:
-        """只累计成功关联的观测，建轨检测不计入连续段均值。"""
+        """分配完成后记一次票。类别随 ID 保留，置信度均值按连续段累计。"""
+        if self.class_votes is not None:
+            label = int(new_track.cls)
+            self.class_votes[label] = self.class_votes.get(label, 0.0) + float(new_track.conf)
         raw_iou = 1.0 - iou_distance([self], [new_track])[0, 0]
         self.previous_iou = float(np.clip(raw_iou, 0.0, 1.0))
         n = self.match_count
@@ -183,6 +188,8 @@ class STrack(BaseTrack):
     def re_activate(self, new_track, frame_id, new_id=False):
         # 丢失期间的断点将历史分段，重激活观测是新段的首次匹配。
         self.match_count = 0
+        if new_id and self.class_votes is not None:
+            self.class_votes.clear()
         self._record_match(new_track)
         measurement = new_track.xywh if self.use_xywh else new_track.xyah
         confidence = new_track.conf if self.scale_measurement_noise else 0.0
@@ -647,7 +654,7 @@ class ByteTrack(BaseTracker):
         for track in candidates:
             if track.conf < self.det_thresh:
                 continue
-            track.activate(self.kalman_filter, self.frame_count)
+            track.activate(self.kalman_filter, self.frame_count, association_a=self.association_a)
             activated_starcks.append(track)
         """ Step 5: Update state"""
         for track in self.lost_stracks:
@@ -682,7 +689,8 @@ class ByteTrack(BaseTracker):
             output.extend(t.xyxy)
             output.append(t.id)
             output.append(t.conf)
-            output.append(t.cls)
+            # 保留原始检测类别供内部使用；平票时字典顺序优先最早观测的类别。
+            output.append(max(t.class_votes, key=t.class_votes.get) if t.class_votes else t.cls)
             output.append(t.det_ind)
             outputs.append(output)
         outputs = np.asarray(outputs)

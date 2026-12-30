@@ -36,6 +36,68 @@ def test_sa_switches(motion, association):
     assert track.mean_match_conf == pytest.approx((.85 + .5 + .9) / 3)
 
 
+@pytest.mark.parametrize("floor", [.1, .5, .3])
+def test_class_evidence_is_shared_across_stages(floor):
+    image = np.zeros((64, 64, 3), dtype=np.uint8)
+    tracker = ByteTrack(association_a=True, track_thresh=.6, cmc_method=None)
+    tracker.update(np.array([[10., 10., 30., 40., .9, 7.]]), image)
+    track = tracker.active_tracks[0]
+    track.class_votes = {7: 3., 42: 1.}
+    dets = [SimpleNamespace(xyah=track.xyah, cls=k, conf=d)
+            for k, d in [(42, .8), (7, .8), (42, .4), (9, 1.)]]
+    costs = association_cost([track], dets, 2, .6, floor)[0]
+    # 与手算的逐边兼容度核对，包含重复类别、非连续标签与完全冲突。
+    scores = np.array([.8, .8, .4, 1.])
+    original = 1 - (4 * np.log(float(track.conf) / .6) + 2 * np.log(scores / .6) - np.log(floor))
+    np.testing.assert_allclose(costs, original - np.log([.4, .8, .7, 1e-9]))
+    assert track.class_votes == {7: 3., 42: 1.}
+
+
+@pytest.mark.parametrize("motion", [False, True])
+@pytest.mark.parametrize("association", [False, True])
+def test_class_history_across_lifecycle(motion, association):
+    tracker = ByteTrack(
+        association_a=association, motion_s=motion, track_thresh=.6, cmc_method=None
+    )
+    image = np.zeros((64, 64, 3), dtype=np.uint8)
+
+    def step(score=None, label=None):
+        boxes = np.empty((0, 6)) if score is None else np.array([[10., 10., 30., 40., score, label]])
+        return tracker.update(boxes, image)
+
+    step()
+    assert not len(step(.95, 7))
+    confirmed = step(.8, 3)[0]
+    identity = confirmed[4]
+    assert confirmed[6] == (7 if association else 3)
+    low = step(.55, 7)[0]
+    assert low[4] == identity and low[5] == pytest.approx(.55)
+    assert low[6] == 7
+    assert not len(step())
+    recovered = step(.65, 3)[0]
+    assert recovered[4] == identity
+    assert recovered[6] == (7 if association else 3)
+    track = tracker.active_tracks[0]
+    assert track.cls == 3 and track.match_count == 1
+    if association:
+        assert track.class_votes == pytest.approx({7: 1.5, 3: 1.45})
+    else:
+        assert track.class_votes is None
+    assert step(.9, 3)[0, 6] == 3
+
+
+def test_class_vote_tie_and_new_identity():
+    tracker = ByteTrack(association_a=True, track_thresh=.6, cmc_method=None)
+    image = np.zeros((64, 64, 3), dtype=np.uint8)
+    for label in (9, 1):
+        output = tracker.update(np.array([[10., 10., 30., 40., .8, label]]), image)
+        assert output[0, 6] == 9
+    track = tracker.active_tracks[0]
+    det = type(track)(np.array([10., 10., 30., 40., .7, 4., 0.]), 30, use_xywh=False)
+    track.re_activate(det, 3, new_id=True)
+    assert track.class_votes == {4: .7}
+
+
 def test_association_gain():
     # 手算非零残差、交叉协方差、历史与间隔项。
     z = np.array([20., 20., 1., 20.])
@@ -44,11 +106,11 @@ def test_association_gain():
     track = SimpleNamespace(
         mean=z, covariance=cov, kalman_filter=SimpleNamespace(project=lambda m, c: (m, c)),
         xyxy=np.array([10., 10., 30., 30.]), match_count=3, mean_match_conf=.8,
-        conf=.6, frame_id=3,
+        conf=.6, frame_id=3, class_votes={0: 1.},
     )
-    det = SimpleNamespace(xyah=np.array([22., 20., 1.1, 22.]),
+    det = SimpleNamespace(cls=0, xyah=np.array([22., 20., 1.1, 22.]),
                           xyxy=np.array([9.9, 9., 34.1, 31.]), conf=.9)
-    far = SimpleNamespace(xyah=det.xyah + [100., 0, 0, 0], xyxy=det.xyxy + [100, 0, 100, 0], conf=.9)
+    far = SimpleNamespace(cls=0, xyah=det.xyah + [100., 0, 0, 0], xyxy=det.xyxy + [100, 0, 100, 0], conf=.9)
     costs = association_cost([track], [det, far], 5, .6, .1)
     gain = (4 * np.log(.75 / .6) + 2 * np.log(.9 / .6) - np.log(2)
             - (1 + .75 * .75) * np.log(.1) - np.log(2) - .5 * np.log(2))
@@ -73,9 +135,9 @@ def test_disjoint_boxes_can_match(floor):
         mean=mean, covariance=np.diag([900., 900., .04, 4.]),
         kalman_filter=SimpleNamespace(project=lambda m, c: (m, c)),
         xyxy=np.array([0., 0., 20., 20.]), match_count=5,
-        mean_match_conf=.9, conf=.9, frame_id=1,
+        mean_match_conf=.9, conf=.9, frame_id=1, class_votes={0: .9},
     )
-    det = SimpleNamespace(xyah=mean + [21., 0., 0., 0.],
+    det = SimpleNamespace(cls=0, xyah=mean + [21., 0., 0., 0.],
                           xyxy=np.array([21., 0., 41., 20.]), conf=.5 if floor == .5 else .8)
     assert association_cost([track], [det], 2, .6, floor)[0, 0] < 1.
 
